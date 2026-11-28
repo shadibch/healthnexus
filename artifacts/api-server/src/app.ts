@@ -52,6 +52,12 @@ app.use(
   }),
 );
 
+// Lightweight health probe for uptime monitors (keeps the Render free tier
+// instance warm and avoids cold-start delays on the first real request).
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, ts: new Date().toISOString() });
+});
+
 app.use("/api", attachSessionUser);
 app.use("/api/whatsapp", whatsappIntegrationAuth);
 app.use("/api", tenantMiddleware);
