@@ -1,5 +1,5 @@
 ﻿import { Router, type IRouter } from "express";
-import { eq, and, gte, lt, isNull, notInArray, or, sql, ilike } from "drizzle-orm";
+import { eq, and, gte, lt, isNull, notInArray, or, sql } from "drizzle-orm";
 import { appointmentsTable, patientsTable, doctorsTable, doctorUnavailablePeriodsTable, appointmentHistoryTable } from "@workspace/db";
 import {
   ListAppointmentsQueryParams,
@@ -12,6 +12,7 @@ import {
 } from "@workspace/api-zod";
 import { requireAuth, getSessionUser } from "../lib/session";
 import { getDb } from "../lib/tenant";
+import { specializationMatches } from "../lib/specialization";
 import { addLocalDays, configuredTimeZone, getScheduleRulesForDay, localTimeToUtc, minutesOfDay, partsInTimeZone, SchedulingError, validateAndLockSlot, weekdayOfDate } from "../lib/scheduling";
 
 const router: IRouter = Router();
@@ -147,7 +148,8 @@ router.get("/appointments/availability", requireAuth, async (req, res): Promise<
   if (doctorId != null) {
     doctors = await getDb().select().from(doctorsTable).where(eq(doctorsTable.id, doctorId));
   } else if (specialization) {
-    doctors = await getDb().select().from(doctorsTable).where(ilike(doctorsTable.specialization, `%${specialization}%`));
+    const all = await getDb().select().from(doctorsTable);
+    doctors = all.filter((doctor) => specializationMatches(doctor.specialization, specialization));
   } else {
     doctors = await getDb().select().from(doctorsTable);
   }

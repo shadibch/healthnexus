@@ -28,6 +28,7 @@ import { logger } from "../lib/logger";
 import { addLocalDays, configuredTimeZone, defaultScheduleRule, localTimeToUtc, minutesOfDay, partsInTimeZone, localDateText, SchedulingError, validTimeZone, validateAndLockSlot } from "../lib/scheduling";
 import { findNearestWithAvailability, weekdayOfDate } from "../lib/whatsapp-time";
 import { normalizeWhatsappPhone } from "../lib/whatsapp-phone";
+import { specializationMatches } from "../lib/specialization";
 
 const router: IRouter = Router();
 
@@ -666,21 +667,21 @@ router.get("/availability", async (req, res): Promise<void> => {
     }).from(doctorsTable).where(and(...doctorFilters)).limit(200);
     const requestedSpecialty = parsed.data.specialization?.toLowerCase();
     if (requestedSpecialty) {
-      if (["gp", "general practice", "general_practice", "general practitioner"].includes(requestedSpecialty)) {
+      if (["gp", "general practice", "general_practice", "general practitioner", "general medicine", "family medicine"].includes(requestedSpecialty)) {
         const categories = await getDb().select({ id: doctorCategoriesTable.id }).from(doctorCategoriesTable)
-          .where(or(ilike(doctorCategoriesTable.name, "%general%practice%"), ilike(doctorCategoriesTable.name, "%general%practitioner%")));
+          .where(or(ilike(doctorCategoriesTable.name, "%general%"), ilike(doctorCategoriesTable.name, "%family%")));
         const categoryIds = new Set(categories.map((category) => category.id));
-        doctors = doctors.filter((doctor) => /general\s*(practice|practitioner)|\bgp\b/i.test(doctor.specialization)
+        doctors = doctors.filter((doctor) => specializationMatches(doctor.specialization, parsed.data.specialization!)
           || (doctor.categoryId != null && categoryIds.has(doctor.categoryId)));
       } else {
-        doctors = doctors.filter((doctor) => doctor.specialization.toLowerCase().includes(requestedSpecialty));
+        doctors = doctors.filter((doctor) => specializationMatches(doctor.specialization, parsed.data.specialization!));
       }
     } else if (!parsed.data.doctor_id && !parsed.data.category_id) {
       // No requested doctor or specialty means GP/general practice by default.
       const categories = await getDb().select({ id: doctorCategoriesTable.id }).from(doctorCategoriesTable)
-        .where(or(ilike(doctorCategoriesTable.name, "%general%practice%"), ilike(doctorCategoriesTable.name, "%general%practitioner%")));
+        .where(or(ilike(doctorCategoriesTable.name, "%general%"), ilike(doctorCategoriesTable.name, "%family%")));
       const categoryIds = new Set(categories.map((category) => category.id));
-      doctors = doctors.filter((doctor) => /general\s*(practice|practitioner)|\bgp\b/i.test(doctor.specialization)
+      doctors = doctors.filter((doctor) => specializationMatches(doctor.specialization, "General Practice")
         || (doctor.categoryId != null && categoryIds.has(doctor.categoryId)));
     }
 
