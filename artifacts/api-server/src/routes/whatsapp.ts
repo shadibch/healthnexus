@@ -773,7 +773,7 @@ router.get("/availability", async (req, res): Promise<void> => {
     });
     const resolvedDate = searchResult.date;
     const searchedThrough = searchResult.searchedThrough ?? requestedDate;
-    const availableSlots = searchResult.available;
+    const availableSlots = searchResult.available.slice(0, 10);
     ok(res, {
       requested_date: requestedDate,
       date: resolvedDate ?? requestedDate,
