@@ -772,14 +772,12 @@ router.get("/availability", async (req, res): Promise<void> => {
     });
     const availableSlots = searchResult.available.slice(0, 10);
     const pad = (value: number) => String(value).padStart(2, "0");
-    const counters = new Map<number, number>();
     const rows = availableSlots.map((slot) => {
       const startParts = partsInTimeZone(new Date(slot.start), timeZone);
       const endParts = partsInTimeZone(new Date(slot.end), timeZone);
-      const nextIndex = counters.get(slot.doctor_id) ?? 0;
-      counters.set(slot.doctor_id, nextIndex + 1);
+      const startTime = `${pad(startParts.hour)}_${pad(startParts.minute)}`;
       return {
-        id: `slot_${slot.doctor_id}_${nextIndex}`,
+        id: `slot_${slot.doctor_id}_${startTime}`,
         title: `${pad(startParts.hour)}:${pad(startParts.minute)} - ${pad(endParts.hour)}:${pad(endParts.minute)}`,
         description: slot.doctor_name,
       };
