@@ -687,13 +687,12 @@ router.get("/availability", async (req, res): Promise<void> => {
 
     if (doctors.length === 0) {
       ok(res, {
-        requested_date: requestedDate,
-        date: requestedDate,
-        nearest_date: null,
-        searched_through: requestedDate,
-        search_days: searchDays,
-        timezone: timeZone,
-        available_slots: [],
+        type: "list",
+        body: { text: "Choose an appointment" },
+        action: {
+          button: "Available times",
+          sections: [{ title: "Appointments", rows: [] }],
+        },
       });
       return;
     }
@@ -771,17 +770,28 @@ router.get("/availability", async (req, res): Promise<void> => {
       dateSlots.sort((a, b) => a.start.localeCompare(b.start) || a.doctor_id - b.doctor_id);
       return dateSlots;
     });
-    const resolvedDate = searchResult.date;
-    const searchedThrough = searchResult.searchedThrough ?? requestedDate;
     const availableSlots = searchResult.available.slice(0, 10);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const counters = new Map<number, number>();
+    const rows = availableSlots.map((slot) => {
+      const startParts = partsInTimeZone(new Date(slot.start), timeZone);
+      const endParts = partsInTimeZone(new Date(slot.end), timeZone);
+      const nextIndex = counters.get(slot.doctor_id) ?? 0;
+      counters.set(slot.doctor_id, nextIndex + 1);
+      return {
+        id: `slot_${slot.doctor_id}_${nextIndex}`,
+        title: `${pad(startParts.hour)}:${pad(startParts.minute)} - ${pad(endParts.hour)}:${pad(endParts.minute)}`,
+        description: slot.doctor_name,
+      };
+    });
+
     ok(res, {
-      requested_date: requestedDate,
-      date: resolvedDate ?? requestedDate,
-      nearest_date: resolvedDate,
-      searched_through: searchedThrough,
-      search_days: searchDays,
-      timezone: timeZone,
-      available_slots: availableSlots,
+      type: "list",
+      body: { text: "Choose an appointment" },
+      action: {
+        button: "Available times",
+        sections: [{ title: "Appointments", rows }],
+      },
     });
   } catch (error) {
     if (error instanceof SchedulingError) {
