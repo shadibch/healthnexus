@@ -778,7 +778,7 @@ router.get("/availability", async (req, res): Promise<void> => {
       const date = `${startParts.year}-${String(startParts.month).padStart(2, "0")}-${String(startParts.day).padStart(2, "0")}`;
       const startTime = `${pad(startParts.hour)}_${pad(startParts.minute)}`;
       return {
-        id: `slot_${slot.doctor_id}_${startTime}`,
+        id: `slot_${slot.doctor_id}_${date}_${startTime}`,
         title: `${date} ${pad(startParts.hour)}:${pad(startParts.minute)} - ${pad(endParts.hour)}:${pad(endParts.minute)}`,
         description: slot.doctor_name,
       };
