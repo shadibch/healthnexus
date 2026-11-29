@@ -761,7 +761,7 @@ router.get("/availability", async (req, res): Promise<void> => {
           if (hasBlock || hasBooking) continue;
           dateSlots.push({
             doctor_id: doctor.id,
-            doctor_name: /^dr\.?\s/i.test(doctor.firstName) ? `${doctor.firstName} ${doctor.lastName}`.trim() : `Dr. ${doctor.firstName} ${doctor.lastName}`.trim(),
+            doctor_name: /^dr\.?\s*/i.test(doctor.firstName) ? `${doctor.firstName} ${doctor.lastName}`.trim() : `Dr. ${doctor.firstName} ${doctor.lastName}`.trim(),
             start: start.toISOString(),
             end: end.toISOString(),
           });
