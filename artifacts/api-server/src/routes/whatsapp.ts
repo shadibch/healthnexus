@@ -775,10 +775,11 @@ router.get("/availability", async (req, res): Promise<void> => {
     const rows = availableSlots.map((slot) => {
       const startParts = partsInTimeZone(new Date(slot.start), timeZone);
       const endParts = partsInTimeZone(new Date(slot.end), timeZone);
+      const date = `${startParts.year}-${String(startParts.month).padStart(2, "0")}-${String(startParts.day).padStart(2, "0")}`;
       const startTime = `${pad(startParts.hour)}_${pad(startParts.minute)}`;
       return {
         id: `slot_${slot.doctor_id}_${startTime}`,
-        title: `${pad(startParts.hour)}:${pad(startParts.minute)} - ${pad(endParts.hour)}:${pad(endParts.minute)}`,
+        title: `${date} ${pad(startParts.hour)}:${pad(startParts.minute)} - ${pad(endParts.hour)}:${pad(endParts.minute)}`,
         description: slot.doctor_name,
       };
     });
