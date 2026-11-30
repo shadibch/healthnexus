@@ -11,7 +11,7 @@ export { addLocalDays, intervalsOverlap, localDateText, localTimeToUtc, matchesS
 
 export class SchedulingError extends Error {
   constructor(
-    public readonly code: "SCHEDULING_NOT_CONFIGURED" | "SLOT_UNAVAILABLE" | "INVALID_TIME_ZONE",
+    public readonly code: "SCHEDULING_NOT_CONFIGURED" | "SLOT_UNAVAILABLE" | "SLOT_TAKEN" | "INVALID_TIME_ZONE",
     message: string,
   ) {
     super(message);
@@ -124,7 +124,7 @@ export async function validateAndLockSlot(
   if (excludeAppointmentId) overlapsExisting.push(sql`${appointmentsTable.id} <> ${excludeAppointmentId}` as any);
   const [conflict] = await tx.select({ id: appointmentsTable.id }).from(appointmentsTable)
     .where(and(...overlapsExisting)).limit(1);
-  if (conflict) throw new SchedulingError("SLOT_UNAVAILABLE", "The requested slot overlaps an existing appointment");
+  if (conflict) throw new SchedulingError("SLOT_TAKEN", "The requested slot overlaps an existing appointment");
 
   const [block] = await tx.select({ id: doctorUnavailablePeriodsTable.id })
     .from(doctorUnavailablePeriodsTable).where(and(
