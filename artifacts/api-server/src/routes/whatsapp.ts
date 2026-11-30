@@ -774,8 +774,13 @@ router.get("/availability", async (req, res): Promise<void> => {
     });
     const availableSlots = searchResult.available.slice(0, 10);
     const pad = (value: number) => String(value).padStart(2, "0");
-    const dateFmt = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric", timeZone });
-    const timeFmt = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
+    const isAr = locale.startsWith("ar");
+    const numberingSystem = isAr ? "arab" : "latn";
+    const weekdayFmt = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone, numberingSystem });
+    const dateFmt = isAr
+      ? new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone, numberingSystem })
+      : new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric", timeZone, numberingSystem });
+    const timeFmt = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone, numberingSystem });
     const rows = availableSlots.map((slot) => {
       const startParts = partsInTimeZone(new Date(slot.start), timeZone);
       const endParts = partsInTimeZone(new Date(slot.end), timeZone);
@@ -784,10 +789,11 @@ router.get("/availability", async (req, res): Promise<void> => {
       const startDate = new Date(slot.start);
       const formattedDate = dateFmt.format(startDate);
       const formattedTime = timeFmt.format(startDate);
+      const weekday = weekdayFmt.format(startDate);
       return {
         id: `slot_${slot.doctor_id}_${date}_${startTime}`,
         title: `${formattedDate} ${formattedTime}`,
-        description: slot.doctor_name,
+        description: `${slot.doctor_name}\n${weekday}\n${formattedDate}`,
       };
     });
 
