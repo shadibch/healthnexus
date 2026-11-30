@@ -25,7 +25,7 @@ import {
   requireClinicAdmin,
 } from "../lib/whatsapp-auth";
 import { logger } from "../lib/logger";
-import { addLocalDays, configuredTimeZone, defaultScheduleRule, localTimeToUtc, minutesOfDay, partsInTimeZone, localDateText, SchedulingError, validTimeZone, validateAndLockSlot } from "../lib/scheduling";
+import { addLocalDays, configuredTimeZone, defaultScheduleRule, getScheduleRulesForDay, localTimeToUtc, minutesOfDay, partsInTimeZone, localDateText, SchedulingError, validTimeZone, validateAndLockSlot } from "../lib/scheduling";
 import { findNearestWithAvailability, weekdayOfDate } from "../lib/whatsapp-time";
 import { normalizeWhatsappPhone } from "../lib/whatsapp-phone";
 import { specializationMatches } from "../lib/specialization";
@@ -824,7 +824,91 @@ const bookBody = z.object({
   whatsapp_number: z.string().min(1).max(40),
   idempotency_key: z.string().trim().min(8).max(255),
   confirmed: z.literal(true),
+  lang: z.string().max(10).optional(),
 });
+
+async function buildAvailableSlotsList(
+  doctorId: number,
+  doctor: { firstName: string; lastName: string },
+  timeZone: string,
+  fromDate: string,
+  lang: string,
+): Promise<any> {
+  const locale = lang.trim() || "ar";
+  const isAr = locale.startsWith("ar");
+  const numberingSystem = isAr ? "arab" : "latn";
+  const pad = (v: number) => String(v).padStart(2, "0");
+  const weekdayFmt = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone, numberingSystem });
+  const dateFmt = isAr
+    ? new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone, numberingSystem })
+    : new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric", timeZone, numberingSystem });
+  const timeFmt = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone, numberingSystem });
+
+  const doctorName = /^dr\.?\s*/i.test(doctor.firstName)
+    ? `${doctor.firstName} ${doctor.lastName}`.trim()
+    : `Dr. ${doctor.firstName} ${doctor.lastName}`.trim();
+
+  const now = new Date();
+  const searchDates = Array.from({ length: 3 }, (_, i) => addLocalDays(fromDate, i));
+  const rows: any[] = [];
+
+  outer: for (const dateStr of searchDates) {
+    if (rows.length >= 10) break;
+    const dayStart = localTimeToUtc(dateStr, "00:00", timeZone);
+    const dayEnd = localTimeToUtc(addLocalDays(dateStr, 1), "00:00", timeZone);
+    if (!dayStart || !dayEnd) continue;
+    const dayOfWeek = weekdayOfDate(dateStr);
+    const rules = await getScheduleRulesForDay(getDb(), doctorId, dayOfWeek, dateStr);
+    if (rules.length === 0) continue;
+
+    const booked = await getDb().select({
+      start: appointmentsTable.scheduledAt,
+      duration: appointmentsTable.durationMinutes,
+    }).from(appointmentsTable).where(and(
+      eq(appointmentsTable.doctorId, doctorId),
+      notInArray(appointmentsTable.status, ["cancelled", "no_show"]),
+      sql`${appointmentsTable.scheduledAt} < ${dayEnd} AND (${appointmentsTable.scheduledAt} + (${appointmentsTable.durationMinutes} * interval '1 minute')) > ${dayStart}`,
+    ));
+    const blocks = await getDb().select().from(doctorUnavailablePeriodsTable).where(and(
+      or(isNull(doctorUnavailablePeriodsTable.doctorId), eq(doctorUnavailablePeriodsTable.doctorId, doctorId)),
+      sql`${doctorUnavailablePeriodsTable.startsAt} < ${dayEnd} AND ${doctorUnavailablePeriodsTable.endsAt} > ${dayStart}`,
+    ));
+
+    let addedThisDate = false;
+    for (const rule of rules) {
+      if (rows.length >= 10) break outer;
+      for (let minute = minutesOfDay(rule.startTime); minute + rule.slotDurationMinutes <= minutesOfDay(rule.endTime); minute += rule.slotDurationMinutes) {
+        if (rows.length >= 10) break outer;
+        const time = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+        const start = localTimeToUtc(dateStr, time, timeZone);
+        if (!start || start <= now) continue;
+        const end = new Date(start.getTime() + rule.slotDurationMinutes * 60_000);
+        const isBooked = booked.some((a) => a.start < end && a.start.getTime() + a.duration * 60_000 > start.getTime());
+        const isBlocked = blocks.some((b) => b.startsAt < end && b.endsAt > start);
+        if (isBooked || isBlocked) continue;
+        const sp = partsInTimeZone(start, timeZone);
+        const startTimeStr = `${pad(sp.hour)}_${pad(sp.minute)}`;
+        rows.push({
+          id: `slot_${doctorId}_${dateStr}_${startTimeStr}_${locale}`,
+          title: `${dateFmt.format(start)} ${timeFmt.format(start)}`,
+          description: `${doctorName}\n${weekdayFmt.format(start)}\n${dateFmt.format(start)}`,
+        });
+        addedThisDate = true;
+      }
+    }
+    if (addedThisDate) break; // first date with slots, like availability
+  }
+
+  if (rows.length === 0) return null;
+  return {
+    type: "list",
+    body: { text: "Choose an appointment" },
+    action: {
+      button: "Available times",
+      sections: [{ title: "Appointments", rows }],
+    },
+  };
+}
 
 router.post("/appointments", async (req, res): Promise<void> => {
   const auth = integration(res);
@@ -844,8 +928,31 @@ router.post("/appointments", async (req, res): Promise<void> => {
     return;
   }
   const scheduledAt = new Date(parsed.data.scheduled_at);
+  const lang = parsed.data.lang?.trim() || "ar";
+  const locale = lang;
+  const isAr = locale.startsWith("ar");
+  const msg = (key: "past" | "taken") => (isAr
+    ? (key === "past" ? "يجب أن يكون الموعد في المستقبل" : "عذراً، هذا الموعد محجوز مسبقاً")
+    : (key === "past" ? "Appointments must be scheduled in the future" : "Sorry, the slot has already been taken"));
+
   if (scheduledAt <= new Date()) {
-    fail(res, 400, "PAST_APPOINTMENT", "Appointments must be scheduled in the future");
+    let timeZone = "Asia/Dubai";
+    try { timeZone = await configuredTimeZone(getDb()); } catch { /* keep default */ }
+    const [doctor] = await getDb().select({
+      id: doctorsTable.id,
+      firstName: doctorsTable.firstName,
+      lastName: doctorsTable.lastName,
+      isAvailable: doctorsTable.isAvailable,
+    }).from(doctorsTable).where(and(
+      eq(doctorsTable.id, parsed.data.doctor_id),
+      or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!,
+    )).limit(1);
+    const fromDate = localDateText(partsInTimeZone(new Date(), timeZone));
+    let availableSlots = null;
+    if (doctor && doctor.isAvailable) {
+      availableSlots = await buildAvailableSlotsList(doctor.id, doctor, timeZone, fromDate, lang);
+    }
+    res.status(400).json({ success: false, message: msg("past"), available_slots: availableSlots });
     return;
   }
   const requestFingerprint = createHash("sha256").update(JSON.stringify({
@@ -945,6 +1052,26 @@ router.post("/appointments", async (req, res): Promise<void> => {
       duplicate: result.duplicate,
     }, result.duplicate ? 200 : 201);
   } catch (error) {
+    if (error instanceof SchedulingError && error.code === "SLOT_TAKEN") {
+      let timeZone = "Asia/Dubai";
+      try { timeZone = await configuredTimeZone(getDb()); } catch { /* keep default */ }
+      const [doctor] = await getDb().select({
+        id: doctorsTable.id,
+        firstName: doctorsTable.firstName,
+        lastName: doctorsTable.lastName,
+        isAvailable: doctorsTable.isAvailable,
+      }).from(doctorsTable).where(and(
+        eq(doctorsTable.id, parsed.data.doctor_id),
+        or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!,
+      )).limit(1);
+      const fromDate = localDateText(partsInTimeZone(scheduledAt, timeZone));
+      let availableSlots = null;
+      if (doctor && doctor.isAvailable) {
+        availableSlots = await buildAvailableSlotsList(doctor.id, doctor, timeZone, fromDate, lang);
+      }
+      res.status(409).json({ success: false, message: msg("taken"), available_slots: availableSlots });
+      return;
+    }
     if (error instanceof SchedulingError) {
       fail(res, error.code === "SCHEDULING_NOT_CONFIGURED" ? 501 : 409, error.code, error.message);
       return;
