@@ -619,6 +619,7 @@ const availabilityQuery = z.object({
   preferred_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   duration: z.coerce.number().int().positive().max(240).optional(),
   search_days: z.coerce.number().int().min(0).max(2).optional(),
+  lang: z.string().max(10).optional(),
 });
 
 // Limit the database window to three calendar dates for fast availability lookups.
@@ -642,7 +643,7 @@ router.get("/availability", async (req, res): Promise<void> => {
   }
   try {
     const timeZone = await configuredTimeZone(getDb());
-    const requestedDate = parsed.data.date;
+    const locale = (parsed.data.lang?.trim() || "ar");
     const searchDays = parsed.data.search_days ?? DEFAULT_AVAILABILITY_SEARCH_DAYS;
     const searchDates = Array.from({ length: searchDays + 1 }, (_, offset) => addLocalDays(requestedDate, offset));
     const requestedDayStart = localTimeToUtc(requestedDate, "00:00", timeZone);
@@ -772,14 +773,21 @@ router.get("/availability", async (req, res): Promise<void> => {
     });
     const availableSlots = searchResult.available.slice(0, 10);
     const pad = (value: number) => String(value).padStart(2, "0");
+    const weekdayFmt = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone });
+    const dateFmt = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric", timeZone });
+    const timeFmt = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
     const rows = availableSlots.map((slot) => {
       const startParts = partsInTimeZone(new Date(slot.start), timeZone);
       const endParts = partsInTimeZone(new Date(slot.end), timeZone);
       const date = `${startParts.year}-${String(startParts.month).padStart(2, "0")}-${String(startParts.day).padStart(2, "0")}`;
       const startTime = `${pad(startParts.hour)}_${pad(startParts.minute)}`;
+      const startDate = new Date(slot.start);
+      const dayName = weekdayFmt.format(startDate);
+      const formattedDate = dateFmt.format(startDate);
+      const formattedTime = timeFmt.format(startDate);
       return {
         id: `slot_${slot.doctor_id}_${date}_${startTime}`,
-        title: `${date} ${pad(startParts.hour)}:${pad(startParts.minute)} - ${pad(endParts.hour)}:${pad(endParts.minute)}`,
+        title: `${dayName} ${formattedDate} ${formattedTime}`,
         description: slot.doctor_name,
       };
     });
