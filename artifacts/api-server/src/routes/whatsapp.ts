@@ -791,7 +791,7 @@ router.get("/availability", async (req, res): Promise<void> => {
       const formattedTime = timeFmt.format(startDate);
       const weekday = weekdayFmt.format(startDate);
       return {
-        id: `slot_${slot.doctor_id}_${date}_${startTime}`,
+        id: `slot_${slot.doctor_id}_${date}_${startTime}_${locale}`,
         title: `${formattedDate} ${formattedTime}`,
         description: `${slot.doctor_name}\n${weekday}\n${formattedDate}`,
       };
