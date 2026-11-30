@@ -972,7 +972,17 @@ router.post("/appointments", async (req, res): Promise<void> => {
         }
         const [priorAppointment] = await tx.select().from(appointmentsTable)
           .where(eq(appointmentsTable.id, priorRequest.appointmentId)).limit(1);
-        return { appointment: priorAppointment, end: new Date(scheduledAt.getTime() + (priorAppointment?.durationMinutes ?? 30) * 60_000), duplicate: true };
+        let priorDoctorName: string | null = null;
+        if (priorAppointment) {
+          const [priorDoctor] = await tx.select({ firstName: doctorsTable.firstName, lastName: doctorsTable.lastName })
+            .from(doctorsTable).where(eq(doctorsTable.id, priorAppointment.doctorId)).limit(1);
+          if (priorDoctor) {
+            priorDoctorName = /^dr\\.?\\s*/i.test(priorDoctor.firstName)
+              ? `${priorDoctor.firstName} ${priorDoctor.lastName}`.trim()
+              : `Dr. ${priorDoctor.firstName} ${priorDoctor.lastName}`.trim();
+          }
+        }
+        return { appointment: priorAppointment, end: new Date(scheduledAt.getTime() + (priorAppointment?.durationMinutes ?? 30) * 60_000), duplicate: true, doctorName: priorDoctorName };
       }
 
       const [patient] = await tx.select({ id: patientsTable.id }).from(patientsTable).where(and(
@@ -992,6 +1002,9 @@ router.post("/appointments", async (req, res): Promise<void> => {
         or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!,
       )).limit(1);
       if (!doctor || !doctor.isAvailable) throw new Error("DOCTOR_NOT_BOOKABLE");
+      const doctorName = /^dr\.?\s*/i.test(doctor.firstName)
+        ? `${doctor.firstName} ${doctor.lastName}`.trim()
+        : `Dr. ${doctor.firstName} ${doctor.lastName}`.trim();
 
       const slot = await validateAndLockSlot(tx, { doctorId: doctor.id, start: scheduledAt });
       const localParts = partsInTimeZone(scheduledAt, slot.timeZone);
@@ -1030,7 +1043,7 @@ router.post("/appointments", async (req, res): Promise<void> => {
         nextScheduledAt: scheduledAt,
         actorId: auth.id,
       });
-      return { appointment, end: slot.end, duplicate: false };
+      return { appointment, end: slot.end, duplicate: false, doctorName };
     });
     if (!result.appointment) {
       fail(res, 500, "BOOKING_RESULT_MISSING", "The booking result could not be retrieved");
@@ -1042,6 +1055,7 @@ router.post("/appointments", async (req, res): Promise<void> => {
         id: result.appointment.id,
         patient_id: result.appointment.patientId,
         doctor_id: result.appointment.doctorId,
+        doctor_name: result.doctorName,
         scheduled_at: result.appointment.scheduledAt,
         ends_at: result.end,
         duration_minutes: result.appointment.durationMinutes,
