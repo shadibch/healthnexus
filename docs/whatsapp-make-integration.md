@@ -144,20 +144,22 @@ Success response (sensitive medical data is not returned):
 }
 ```
 
-Register a new patient only after collecting their name and consent:
+Register a new patient only after collecting their first and last name, gender, date of birth, and consent:
 
 ```json
 {
   "medical_center_id": 1,
   "first_name": "Aisha",
   "last_name": "Ali",
+  "gender": "female",
+  "date_of_birth": "1994-03-18",
   "phone": "+974 5012 3456",
   "email": "aisha@example.qa",
   "consent": true
 }
 ```
 
-The API normalizes formatting to `+` and digits, validates 7–15 international digits, serializes concurrent registrations for the same number, and returns `409 PATIENT_ALREADY_REGISTERED` for a duplicate. Registration returns the patient ID; if a pending appointment exists, it also returns the booking result or booking error and alternatives.
+The API requires `gender` (`male`, `female`, or `other`) and a real `date_of_birth` in `YYYY-MM-DD` format, and normalizes phone formatting to `+` and digits, validating 7–15 international digits, serializes concurrent registrations for the same number, and returns `409 PATIENT_ALREADY_REGISTERED` for a duplicate. Registration returns the patient ID; if a pending appointment exists, it also returns the booking result or booking error and alternatives.
 
 To hold a selected slot until an unregistered caller completes registration, upsert the pending selection first:
 

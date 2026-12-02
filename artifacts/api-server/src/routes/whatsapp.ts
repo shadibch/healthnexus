@@ -505,6 +505,8 @@ router.get("/patients/lookup", async (req, res): Promise<void> => {
 const patientCreateBody = z.object({
   first_name: z.string().trim().min(1).max(100),
   last_name: z.string().trim().min(1).max(100),
+  gender: z.enum(["male", "female", "other"]),
+  date_of_birth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   phone: z.string().min(1).max(40),
   medical_center_id: z.unknown(),
   consent: z.literal(true),
@@ -516,7 +518,11 @@ router.post("/patients", async (req, res): Promise<void> => {
   if (!auth) return;
   const parsed = patientCreateBody.safeParse(req.body);
   if (!parsed.success) {
-    fail(res, 400, "INVALID_REQUEST", "first_name, last_name, phone, medical_center_id, and consent: true are required");
+    fail(res, 400, "INVALID_REQUEST", "first_name, last_name, gender, date_of_birth, phone, medical_center_id, and consent: true are required");
+    return;
+  }
+  if (!validDate(parsed.data.date_of_birth) || parsed.data.date_of_birth > new Date().toISOString().slice(0, 10)) {
+    fail(res, 400, "INVALID_DATE_OF_BIRTH", "date_of_birth must be a real date that is not in the future");
     return;
   }
   if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
@@ -541,6 +547,8 @@ router.post("/patients", async (req, res): Promise<void> => {
       const [patient] = await tx.insert(patientsTable).values({
         firstName: parsed.data.first_name,
         lastName: parsed.data.last_name,
+        gender: parsed.data.gender,
+        dateOfBirth: parsed.data.date_of_birth,
         phone,
         medicalCenterId: auth.medicalCenterId,
         email: parsed.data.email ?? null,
