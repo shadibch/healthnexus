@@ -165,7 +165,7 @@ To hold a selected slot until an unregistered caller completes registration, ups
 PUT /api/whatsapp/pending-appointments
 ```
 
-Send `medical_center_id`, `phone`, `doctor_id` (text), `doctor_name`, `date` (`YYYY-MM-DD`), `hour`, `minute`, and `language`. The API normalizes the phone and upserts a PostgreSQL row keyed per clinic by `(medical_center_id, phone)`, resetting its status to `AWAITING_REGISTRATION`. When `POST /patients` registers that phone, the API rechecks the appointment time, schedule, blocks, and conflicts in a transaction. On success the registration response includes the normal `appointment` object; on failure it includes `booking_error` and `available_slots` while keeping the patient registration successful.
+Send `medical_center_id`, `phone`, `doctor_id` (text), `date` (`YYYY-MM-DD`), `hour`, `minute`, and `language`. The API normalizes the phone, validates the doctor against the clinic, reads the current doctor name from PostgreSQL, and upserts a PostgreSQL row keyed per clinic by `(medical_center_id, phone)`, resetting its status to `AWAITING_REGISTRATION`. When `POST /patients` registers that phone, the API rechecks the appointment time, schedule, blocks, and conflicts in a transaction. On success the registration response includes the normal `appointment` object; on failure it includes `booking_error` and `available_slots` while keeping the patient registration successful.
 
 ## 6. Doctors and availability
 

@@ -577,7 +577,6 @@ const pendingAppointmentBody = z.object({
   medical_center_id: z.unknown(),
   phone: z.string().min(1).max(40),
   doctor_id: z.string().regex(/^[1-9]\d{0,9}$/),
-  doctor_name: z.string().trim().min(1).max(200),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   hour: z.string().regex(/^(?:[01]?\d|2[0-3])$/),
   minute: z.string().regex(/^[0-5]?\d$/),
@@ -601,13 +600,30 @@ router.put("/pending-appointments", async (req, res): Promise<void> => {
     fail(res, 400, "INVALID_PHONE", "Provide an international WhatsApp number with country code");
     return;
   }
+  const doctorId = Number(parsed.data.doctor_id);
+  const [doctor] = await getDb().select({
+    id: doctorsTable.id,
+    firstName: doctorsTable.firstName,
+    lastName: doctorsTable.lastName,
+    isAvailable: doctorsTable.isAvailable,
+  }).from(doctorsTable).where(and(
+    eq(doctorsTable.id, doctorId),
+    or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!,
+  )).limit(1);
+  if (!doctor || !doctor.isAvailable) {
+    fail(res, 404, "DOCTOR_NOT_BOOKABLE", "Doctor not found or is unavailable for booking");
+    return;
+  }
+  const doctorName = /^dr\.?\s*/i.test(doctor.firstName)
+    ? `${doctor.firstName} ${doctor.lastName}`.trim()
+    : `Dr. ${doctor.firstName} ${doctor.lastName}`.trim();
   const hour = parsed.data.hour.padStart(2, "0");
   const minute = parsed.data.minute.padStart(2, "0");
   const [pending] = await getDb().insert(whatsappPendingAppointmentsTable).values({
     medicalCenterId: auth.medicalCenterId,
     phone,
     doctorId: parsed.data.doctor_id,
-    doctorName: parsed.data.doctor_name,
+    doctorName,
     date: parsed.data.date,
     hour,
     minute,
@@ -617,7 +633,7 @@ router.put("/pending-appointments", async (req, res): Promise<void> => {
     target: [whatsappPendingAppointmentsTable.medicalCenterId, whatsappPendingAppointmentsTable.phone],
     set: {
       doctorId: parsed.data.doctor_id,
-      doctorName: parsed.data.doctor_name,
+      doctorName,
       date: parsed.data.date,
       hour,
       minute,
