@@ -1,4 +1,4 @@
-import { index, integer, pgTable, serial, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 
 export const whatsappIntegrationsTable = pgTable("whatsapp_integrations", {
   id: serial("id").primaryKey(),
@@ -22,6 +22,20 @@ export const whatsappAuditLogsTable = pgTable("whatsapp_audit_logs", {
   requestId: varchar("request_id", { length: 255 }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("whatsapp_audit_center_created_idx").on(table.medicalCenterId, table.createdAt)]);
+
+
+export const whatsappPendingAppointmentsTable = pgTable("whatsapp_pending_appointments", {
+  medicalCenterId: integer("medical_center_id").notNull(),
+  phone: text("phone").notNull(),
+  doctorId: text("doctor_id").notNull(),
+  doctorName: text("doctor_name").notNull(),
+  date: text("date").notNull(),
+  hour: text("hour").notNull(),
+  minute: text("minute").notNull(),
+  language: text("language").notNull().default("ar"),
+  status: text("status").notNull().default("AWAITING_REGISTRATION"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [primaryKey({ columns: [table.medicalCenterId, table.phone], name: "whatsapp_pending_appointments_pk" })]);
 
 export const whatsappWebhookEventsTable = pgTable("whatsapp_webhook_events", {
   id: serial("id").primaryKey(),

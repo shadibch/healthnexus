@@ -110,7 +110,8 @@ Use the deployed HealthNexus API origin followed by `/api/whatsapp`. For example
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/patients/lookup` | Look up a patient by phone. |
-| POST | `/patients` | Register a patient after user confirmation and duplicate check. |
+| POST | `/patients` | Register a patient after user confirmation and duplicate check; auto-process a matching pending appointment. |
+| PUT | `/pending-appointments` | Upsert a clinic-scoped pending appointment by normalized phone. |
 | GET | `/doctors` | Find available doctors by specialization/category/ID. |
 | GET | `/availability` | Return real slots computed from schedules, duration, bookings, leave/closures, and clinic timezone. |
 | POST | `/appointments` | Create an appointment transactionally; requires idempotency key. |
@@ -156,7 +157,15 @@ Register a new patient only after collecting their name and consent:
 }
 ```
 
-The API normalizes formatting to `+` and digits, validates 7–15 international digits, serializes concurrent registrations for the same number, and returns `409 PATIENT_ALREADY_REGISTERED` for a duplicate. Only the patient ID is returned from registration.
+The API normalizes formatting to `+` and digits, validates 7–15 international digits, serializes concurrent registrations for the same number, and returns `409 PATIENT_ALREADY_REGISTERED` for a duplicate. Registration returns the patient ID; if a pending appointment exists, it also returns the booking result or booking error and alternatives.
+
+To hold a selected slot until an unregistered caller completes registration, upsert the pending selection first:
+
+```http
+PUT /api/whatsapp/pending-appointments
+```
+
+Send `medical_center_id`, `phone`, `doctor_id` (text), `doctor_name`, `date` (`YYYY-MM-DD`), `hour`, `minute`, and `language`. The API normalizes the phone and upserts a PostgreSQL row keyed per clinic by `(medical_center_id, phone)`, resetting its status to `AWAITING_REGISTRATION`. When `POST /patients` registers that phone, the API rechecks the appointment time, schedule, blocks, and conflicts in a transaction. On success the registration response includes the normal `appointment` object; on failure it includes `booking_error` and `available_slots` while keeping the patient registration successful.
 
 ## 6. Doctors and availability
 

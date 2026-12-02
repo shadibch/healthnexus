@@ -16,6 +16,7 @@ import {
   whatsappAuditLogsTable,
   whatsappIntegrationsTable,
   whatsappBookingRequestsTable,
+  whatsappPendingAppointmentsTable,
   whatsappWebhookEventsTable,
 } from "@workspace/db";
 import { getDb } from "../lib/tenant";
@@ -551,11 +552,94 @@ router.post("/patients", async (req, res): Promise<void> => {
       return;
     }
     await audit(res, "patient.register", "patient", created.patient!.id);
-    ok(res, { patient: { id: created.patient!.id }, registered: true }, 201);
+    let pendingBooking: Record<string, unknown> | null = null;
+    try {
+      pendingBooking = await completePendingWhatsappAppointment(created.patient!.id, phone, auth.medicalCenterId, auth.id);
+      const pendingAppointmentId = (pendingBooking?.appointment as { id?: unknown } | undefined)?.id;
+      if (typeof pendingAppointmentId === "number") {
+        await audit(res, "appointment.book", "appointment", pendingAppointmentId);
+      }
+    } catch (error) {
+      logger.error({ errorName: error instanceof Error ? error.name : "unknown", integrationId: auth.id }, "Pending WhatsApp appointment completion failed");
+      pendingBooking = {
+        booking_error: { code: "PENDING_BOOKING_FAILED", message: "Patient registered, but the pending appointment could not be completed" },
+        available_slots: null,
+      };
+    }
+    ok(res, { patient: { id: created.patient!.id }, registered: true, ...(pendingBooking ?? {}) }, 201);
   } catch (error) {
     logger.error({ errorName: error instanceof Error ? error.name : "unknown", integrationId: auth.id }, "WhatsApp patient registration failed");
     fail(res, 500, "PATIENT_REGISTRATION_FAILED", "Patient registration could not be completed");
   }
+});
+
+const pendingAppointmentBody = z.object({
+  medical_center_id: z.unknown(),
+  phone: z.string().min(1).max(40),
+  doctor_id: z.string().regex(/^[1-9]\d{0,9}$/),
+  doctor_name: z.string().trim().min(1).max(200),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  hour: z.string().regex(/^(?:[01]?\d|2[0-3])$/),
+  minute: z.string().regex(/^[0-5]?\d$/),
+  language: z.string().trim().min(2).max(10).default("ar"),
+});
+
+router.put("/pending-appointments", async (req, res): Promise<void> => {
+  const auth = integration(res);
+  if (!auth) return;
+  const parsed = pendingAppointmentBody.safeParse(req.body);
+  if (!parsed.success || !validDate(parsed.data?.date ?? "")) {
+    fail(res, 400, "INVALID_PENDING_APPOINTMENT", "Provide a valid phone, doctor, date, hour, and minute");
+    return;
+  }
+  if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
+    fail(res, 403, "TENANT_MISMATCH", "The requested medical center does not match this credential");
+    return;
+  }
+  const phone = normalizeWhatsappPhone(parsed.data.phone);
+  if (!phone) {
+    fail(res, 400, "INVALID_PHONE", "Provide an international WhatsApp number with country code");
+    return;
+  }
+  const hour = parsed.data.hour.padStart(2, "0");
+  const minute = parsed.data.minute.padStart(2, "0");
+  const [pending] = await getDb().insert(whatsappPendingAppointmentsTable).values({
+    medicalCenterId: auth.medicalCenterId,
+    phone,
+    doctorId: parsed.data.doctor_id,
+    doctorName: parsed.data.doctor_name,
+    date: parsed.data.date,
+    hour,
+    minute,
+    language: parsed.data.language,
+    status: "AWAITING_REGISTRATION",
+  }).onConflictDoUpdate({
+    target: [whatsappPendingAppointmentsTable.medicalCenterId, whatsappPendingAppointmentsTable.phone],
+    set: {
+      doctorId: parsed.data.doctor_id,
+      doctorName: parsed.data.doctor_name,
+      date: parsed.data.date,
+      hour,
+      minute,
+      language: parsed.data.language,
+      status: "AWAITING_REGISTRATION",
+      createdAt: new Date(),
+    },
+  }).returning();
+  await audit(res, "pending_appointment.upsert", "pending_appointment", null);
+  ok(res, {
+    pending_appointment: {
+      phone: pending.phone,
+      doctor_id: pending.doctorId,
+      doctor_name: pending.doctorName,
+      date: pending.date,
+      hour: pending.hour,
+      minute: pending.minute,
+      language: pending.language,
+      status: pending.status,
+      created_at: pending.createdAt,
+    },
+  }, 200);
 });
 
 router.get("/doctors", async (req, res): Promise<void> => {
@@ -908,6 +992,149 @@ async function buildAvailableSlotsList(
       sections: [{ title: "Appointments", rows }],
     },
   };
+}
+
+async function completePendingWhatsappAppointment(
+  patientId: number,
+  phone: string,
+  medicalCenterId: number,
+  integrationId: number,
+): Promise<Record<string, unknown> | null> {
+  const [pending] = await getDb().select().from(whatsappPendingAppointmentsTable).where(and(
+    eq(whatsappPendingAppointmentsTable.medicalCenterId, medicalCenterId),
+    eq(whatsappPendingAppointmentsTable.phone, phone),
+    eq(whatsappPendingAppointmentsTable.status, "AWAITING_REGISTRATION"),
+  )).limit(1);
+  if (!pending) return null;
+
+  const doctorId = Number(pending.doctorId);
+  const failPending = async (code: string, message: string, doctor?: { id: number; firstName: string; lastName: string; isAvailable: boolean }, fromDate?: string) => {
+    let availableSlots: unknown = null;
+    if (doctor?.isAvailable) {
+      try {
+        const timeZone = await configuredTimeZone(getDb());
+        const date = fromDate ?? localDateText(partsInTimeZone(new Date(), timeZone));
+        availableSlots = await buildAvailableSlotsList(doctor.id, doctor, timeZone, date, pending.language || "ar");
+      } catch { /* return the booking error even if alternatives cannot be calculated */ }
+    }
+    await getDb().update(whatsappPendingAppointmentsTable).set({ status: `BOOKING_FAILED:${code}` }).where(and(
+      eq(whatsappPendingAppointmentsTable.medicalCenterId, medicalCenterId),
+      eq(whatsappPendingAppointmentsTable.phone, phone),
+    ));
+    return { booking_error: { code, message }, available_slots: availableSlots };
+  };
+
+  if (!Number.isSafeInteger(doctorId) || doctorId <= 0 || !validDate(pending.date)) {
+    return failPending("INVALID_PENDING_APPOINTMENT", "The pending doctor or date is invalid");
+  }
+  const [doctor] = await getDb().select({
+    id: doctorsTable.id,
+    firstName: doctorsTable.firstName,
+    lastName: doctorsTable.lastName,
+    isAvailable: doctorsTable.isAvailable,
+  }).from(doctorsTable).where(and(
+    eq(doctorsTable.id, doctorId),
+    or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, medicalCenterId))!,
+  )).limit(1);
+  if (!doctor || !doctor.isAvailable) {
+    return failPending("DOCTOR_NOT_BOOKABLE", "The selected doctor is unavailable");
+  }
+
+  const timeZone = await configuredTimeZone(getDb());
+  const scheduledAt = localTimeToUtc(pending.date, `${pending.hour}:${pending.minute}`, timeZone);
+  if (!scheduledAt) return failPending("INVALID_PENDING_APPOINTMENT", "The selected local appointment time is invalid", doctor);
+  if (scheduledAt <= new Date()) {
+    return failPending("APPOINTMENT_IN_PAST", "Appointments must be scheduled in the future", doctor);
+  }
+
+  const doctorName = /^dr\.?\s*/i.test(doctor.firstName)
+    ? `${doctor.firstName} ${doctor.lastName}`.trim()
+    : `Dr. ${doctor.firstName} ${doctor.lastName}`.trim();
+  const fingerprint = createHash("sha256").update(JSON.stringify({
+    patientId, doctorId, scheduledAt: scheduledAt.toISOString(), type: "routine",
+  })).digest("hex");
+  const idempotencyKey = `pending-${createHash("sha256").update(`${medicalCenterId}:${phoneDigits(phone)}:${pending.createdAt.toISOString()}`).digest("hex")}`;
+
+  try {
+    const booked = await getDb().transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`whatsapp-pending:${medicalCenterId}:${phoneDigits(phone)}`}))`);
+      const [current] = await tx.select().from(whatsappPendingAppointmentsTable).where(and(
+        eq(whatsappPendingAppointmentsTable.medicalCenterId, medicalCenterId),
+        eq(whatsappPendingAppointmentsTable.phone, phone),
+      )).for("update");
+      if (!current || current.status !== "AWAITING_REGISTRATION") return null;
+      if (scheduledAt <= new Date()) throw new Error("APPOINTMENT_IN_PAST");
+
+      const slot = await validateAndLockSlot(tx, { doctorId, start: scheduledAt });
+      const today = localDateText(partsInTimeZone(new Date(), slot.timeZone));
+      let queueNumber: number | null = null;
+      if (localDateText(partsInTimeZone(scheduledAt, slot.timeZone)) === today) {
+        const dayStart = localTimeToUtc(today, "00:00", slot.timeZone)!;
+        const dayEnd = localTimeToUtc(addLocalDays(today, 1), "00:00", slot.timeZone)!;
+        const [queue] = await tx.select({ count: sql<number>`count(*)::int` }).from(appointmentsTable).where(and(
+          gte(appointmentsTable.scheduledAt, dayStart),
+          lte(appointmentsTable.scheduledAt, dayEnd),
+          notInArray(appointmentsTable.status, ["cancelled", "no_show"]),
+        ));
+        queueNumber = (queue?.count ?? 0) + 1;
+      }
+      const [appointment] = await tx.insert(appointmentsTable).values({
+        patientId,
+        doctorId,
+        scheduledAt,
+        durationMinutes: slot.durationMinutes,
+        source: "whatsapp",
+        type: "routine",
+        status: "scheduled",
+        queueNumber,
+      }).returning();
+      await tx.insert(whatsappBookingRequestsTable).values({
+        idempotencyKey,
+        requestFingerprint: fingerprint,
+        appointmentId: appointment.id,
+      });
+      await tx.insert(appointmentHistoryTable).values({
+        appointmentId: appointment.id,
+        action: "booked",
+        source: "whatsapp",
+        nextDoctorId: doctorId,
+        nextScheduledAt: scheduledAt,
+        actorId: integrationId,
+      });
+      await tx.update(whatsappPendingAppointmentsTable).set({ status: "BOOKED" }).where(and(
+        eq(whatsappPendingAppointmentsTable.medicalCenterId, medicalCenterId),
+        eq(whatsappPendingAppointmentsTable.phone, phone),
+      ));
+      return { appointment, end: slot.end };
+    });
+    if (!booked) return null;
+    return {
+      appointment: {
+        id: booked.appointment.id,
+        patient_id: booked.appointment.patientId,
+        doctor_id: booked.appointment.doctorId,
+        doctor_name: doctorName,
+        scheduled_at: booked.appointment.scheduledAt,
+        ends_at: booked.end,
+        duration_minutes: booked.appointment.durationMinutes,
+        status: booked.appointment.status,
+        type: booked.appointment.type,
+        source: booked.appointment.source,
+      },
+      duplicate: false,
+    };
+  } catch (error) {
+    let code = "PENDING_BOOKING_FAILED";
+    let message = "The pending appointment could not be booked";
+    if (error instanceof SchedulingError) {
+      code = error.code;
+      message = error.message;
+    } else if (error instanceof Error && error.message === "APPOINTMENT_IN_PAST") {
+      code = "APPOINTMENT_IN_PAST";
+      message = "Appointments must be scheduled in the future";
+    }
+    return failPending(code, message, doctor, pending.date);
+  }
 }
 
 router.post("/appointments", async (req, res): Promise<void> => {
