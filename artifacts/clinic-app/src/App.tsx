@@ -36,7 +36,6 @@ import ForgotPasswordPage from "@/pages/forgot-password";
 import ResetPasswordPage from "@/pages/reset-password";
 import FeedbackPage from "@/pages/feedback";
 import MyTasksPage from "@/pages/my-tasks";
-import TriageForwardPage from "@/pages/triage-forward";
 import NotFound from "@/pages/not-found";
 import { Stethoscope, Loader2, LogIn, UserPlus, Eye, EyeOff, MailCheck } from "lucide-react";
 
@@ -48,10 +47,6 @@ const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 function rootPage(roles: string[]) {
   const has = (...rs: string[]) => rs.some(r => roles.includes(r));
-  // Pure operator (only job: forward unrouted tickets) → forwarding workspace
-  if (has("operator") && !has("admin", "doctor", "nurse", "receptionist", "accountant", "pharmacist", "pharmacy", "patient")) {
-    return <TriageForwardPage />;
-  }
   // Pure receptionist / nurse (not also a doctor) → reception-focused home
   if ((has("receptionist") || has("nurse")) && !has("doctor", "admin")) return <ReceptionPage />;
   // Pure accountant (not also a doctor/admin) → billing home
@@ -437,7 +432,7 @@ function AppRoutes() {
           <Route path="/my-tasks" component={MyTasksPage} />
           <Route path="/triage-send" component={() => <Redirect to="/" />} />
           <Route path="/triage-hub" component={() => <Redirect to="/" />} />
-          <Route path="/triage-forward" component={TriageForwardPage} />
+          <Route path="/triage-forward" component={() => <Redirect to="/" />} />
           <Route path="/feedback" component={FeedbackPage} />
           <Route component={NotFound} />
         </Switch>

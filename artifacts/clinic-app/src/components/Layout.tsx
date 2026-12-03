@@ -30,7 +30,6 @@ import {
   X,
   FileSearch,
   MessageSquare,
-  Forward,
   ClipboardList,
 } from "lucide-react";
 import { useClinicSettings } from "@/lib/clinic-settings";
@@ -106,14 +105,13 @@ function buildNav(
     }
   };
 
-  // ── Operator (ticket forwarding only) ──────────────────────────────────────
-  // The Operator has exactly one job: forward tickets the automation could not
-  // route to a department. Scope their nav to that single workspace.
+  // ── Operator ────────────────────────────────────────────────────────────────
+  // Operators no longer have a dedicated triage workspace.
   const pureOperator = has("operator") && !has(
     "admin", "doctor", "nurse", "receptionist", "accountant", "pharmacist", "pharmacy", "patient",
   );
   if (pureOperator) {
-    add({ href: "/triage-forward", label: lang === "ar" ? "توجيه التذاكر" : "Ticket Forwarding", icon: Forward, badge: 0, badgeVariant: "red" });
+    add({ href: "/", label: t("dashboard"), icon: LayoutDashboard, badge: 0, badgeVariant: "red" });
     add({ href: "/settings", label: lang === "ar" ? "الإعدادات والدعم" : "Settings & Support", icon: Settings, badge: 0, badgeVariant: "red" });
     add({ href: "/feedback", label: lang === "ar" ? "أرسل ملاحظاتك" : "Send your feedback", icon: MessageSquare, badge: 0, badgeVariant: "red" });
     return items;
