@@ -279,6 +279,8 @@ export const GetPatientHistoryResponse = zod.object({
  */
 export const ListDoctorsQueryParams = zod.object({
   specialization: zod.coerce.string().optional(),
+  specialist: zod.coerce.string().optional(),
+  consultative: zod.coerce.string().optional(),
 });
 
 export const ListDoctorsResponseItem = zod.object({

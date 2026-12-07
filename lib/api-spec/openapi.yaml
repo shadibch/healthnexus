@@ -177,6 +177,16 @@ paths:
           name: specialization
           schema:
             type: string
+        - in: query
+          name: specialist
+          description: When true, return only doctors marked specialist. Cannot be combined with consultative.
+          schema:
+            type: string
+        - in: query
+          name: consultative
+          description: When true, return only doctors marked consultative. Cannot be combined with specialist.
+          schema:
+            type: string
       responses:
         "200":
           description: List of doctors

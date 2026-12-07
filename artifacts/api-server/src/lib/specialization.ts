@@ -1,3 +1,6 @@
+import { ilike, or, sql, type SQL } from "drizzle-orm";
+import { doctorsTable } from "@workspace/db";
+
 /**
  * Specialization matching helpers.
  *
@@ -19,6 +22,29 @@ const GP_ALIASES = new Set([
 
 export function isGeneralPractice(specialization: string | null | undefined): boolean {
   return !!specialization && GP_PATTERN.test(specialization);
+}
+
+export function isGeneralPracticeRequest(requested: string): boolean {
+  return GP_ALIASES.has(requested.trim().toLowerCase());
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/** SQL predicate equivalent to `specializationMatches`, applied in the database. */
+export function specializationCondition(requested: string, categoryMatch?: SQL): SQL {
+  const wanted = requested.trim().toLowerCase();
+  const textMatch = GP_ALIASES.has(wanted)
+    ? or(
+        ilike(doctorsTable.specialization, "%general practice%"),
+        ilike(doctorsTable.specialization, "%general practitioner%"),
+        ilike(doctorsTable.specialization, "%general medicine%"),
+        ilike(doctorsTable.specialization, "%family medicine%"),
+        sql`${doctorsTable.specialization} ~* ${"\\mgp\\M"}`,
+      )!
+    : sql`${doctorsTable.specialization} ILIKE ${"%" + escapeLike(wanted) + "%"} ESCAPE '\\'`;
+  return categoryMatch ? or(textMatch, categoryMatch)! : textMatch;
 }
 
 /** True when `specialization` should be returned for a `requested` specialty. */
