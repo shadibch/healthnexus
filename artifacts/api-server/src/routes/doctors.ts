@@ -1,5 +1,5 @@
 ﻿import { Router, type IRouter } from "express";
-import { eq, ilike } from "drizzle-orm";
+import { and, eq, ilike, type SQL } from "drizzle-orm";
 import { doctorsTable, appointmentsTable, patientsTable } from "@workspace/db";
 import { requireAuth, getSessionUser } from "../lib/session";
 import { getDb } from "../lib/tenant";
@@ -21,16 +21,17 @@ router.get("/doctors", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
-  const { specialization } = parsed.data;
+  const { specialization, specialist, consultative } = parsed.data;
 
-  let doctors;
-  if (specialization) {
-    doctors = await getDb().select()
-      .from(doctorsTable)
-      .where(ilike(doctorsTable.specialization, `%${specialization}%`));
-  } else {
-    doctors = await getDb().select().from(doctorsTable);
-  }
+  const filters: SQL[] = [];
+  if (specialization) filters.push(ilike(doctorsTable.specialization, `%${specialization}%`));
+  if (specialist) filters.push(eq(doctorsTable.practiceType, "specialist"));
+  if (consultative) filters.push(eq(doctorsTable.practiceType, "consultative"));
+
+  const doctors = filters.length > 0
+    ? await getDb().select().from(doctorsTable).where(and(...filters))
+    : await getDb().select().from(doctorsTable);
+
   res.json(doctors);
 });
 

@@ -1,6 +1,6 @@
 ﻿import { Router, type IRouter } from "express";
 import { eq } from "drizzle-orm";
-import { pool, usersTable, medicalCentersTable, staffInvitesTable, doctorsTable, patientsTable } from "@workspace/db";
+import { pool, usersTable, medicalCentersTable, staffInvitesTable, doctorsTable, doctorSchedulesTable, patientsTable } from "@workspace/db";
 import { requireAuth, getSessionUser, primaryRole } from "../lib/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -225,12 +225,21 @@ router.post("/users/onboarding/patient", requireAuth, async (req, res): Promise<
 });
 
 // ── POST /users/create-staff ──────────────────────────────────────────────────
+const ScheduleEntrySchema = z.object({
+  dayOfWeek: z.number().int().min(0).max(6),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/, "startTime must be HH:MM"),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/, "endTime must be HH:MM"),
+  slotDurationMinutes: z.number().int().min(5).max(240).default(30),
+});
+
 const CreateStaffBody = z.object({
   name: z.string().min(2),
   email: z.string().email(),
   role: z.enum(["doctor", "nurse", "pharmacist", "receptionist", "accountant", "operator"]),
   tempPassword: z.string().min(8),
   specialization: z.string().optional(),
+  practiceType: z.enum(["specialist", "consultative"]).optional(),
+  schedule: z.array(ScheduleEntrySchema).max(14).optional(),
 });
 
 router.post("/users/create-staff", requireAuth, async (req, res): Promise<void> => {
@@ -246,7 +255,7 @@ router.post("/users/create-staff", requireAuth, async (req, res): Promise<void> 
     return;
   }
 
-  const { name, email, role, tempPassword, specialization } = parsed.data;
+  const { name, email, role, tempPassword, specialization, practiceType, schedule } = parsed.data;
   const nameParts = name.trim().split(/\s+/);
   const firstName = nameParts[0] ?? name;
   const lastName = nameParts.slice(1).join(" ") || "-";
@@ -282,14 +291,26 @@ router.post("/users/create-staff", requireAuth, async (req, res): Promise<void> 
 
   if (role === "doctor") {
     try {
-      await getDb().insert(doctorsTable).values({
+      const [doctor] = await getDb().insert(doctorsTable).values({
         userId: dbUser.id,
         firstName,
         lastName,
         specialization: specialization?.trim() || "General Practitioner",
+        practiceType: practiceType ?? null,
         email: email.toLowerCase(),
         medicalCenterId: session.medicalCenterId,
-      });
+      }).returning();
+      if (doctor && schedule && schedule.length > 0) {
+        await getDb().insert(doctorSchedulesTable).values(
+          schedule.map(s => ({
+            doctorId: doctor.id,
+            dayOfWeek: s.dayOfWeek,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            slotDurationMinutes: s.slotDurationMinutes,
+          })),
+        );
+      }
     } catch (_) {
       // non-fatal — doctor record can be updated later
     }

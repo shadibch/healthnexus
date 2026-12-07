@@ -35,7 +35,7 @@ import {
   Database, Download, RotateCcw, Trash2, ShieldAlert, CalendarClock,
   HardDriveDownload, RefreshCw, Eye, EyeOff, Copy, Check, Plus, Mail, X,
   UserX, UserCheck,
-  KeyRound,
+  KeyRound, Calendar,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -339,6 +339,51 @@ function BackupPanel() {
   );
 }
 
+// ── Doctor specialization options ─────────────────────────────────────────────
+const SPECIALIZATIONS = [
+  "Family Medicine Physician",
+  "Internal Medicine Physician",
+  "Pediatrician",
+  "Geriatrician",
+  "Allergist / Immunologist",
+  "Cardiologist",
+  "Dermatologist",
+  "Endocrinologist",
+  "Gastroenterologist",
+  "Hematologist",
+  "Infectious Disease Specialist",
+  "Nephrologist",
+  "Neurologist",
+  "Obstetrician / Gynecologist (OB/GYN)",
+  "Oncologist",
+  "Ophthalmologist",
+  "Otolaryngologist (ENT)",
+  "Pulmonologist",
+  "Rheumatologist",
+  "Urologist",
+  "General Surgeon",
+  "Cardiothoracic / Cardiovascular Surgeon",
+  "Neurosurgeon",
+  "Orthopedic Surgeon",
+  "Plastic / Reconstructive Surgeon",
+  "Vascular Surgeon",
+  "Psychiatrist",
+  "Physical Medicine & Rehabilitation Physician",
+  "Pain Management Specialist",
+  "Sports Medicine Physician",
+  "Anesthesiologist",
+  "Critical Care / Intensivist",
+  "Emergency Medicine Physician",
+  "Medical Geneticist",
+  "Pathologist",
+  "Radiologist",
+  "Occupational & Preventive Medicine Physician",
+];
+
+const DAYS_OF_WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+type DaySchedule = { startTime: string; endTime: string; slotDurationMinutes: number };
+
 // ── Main Admin Page ───────────────────────────────────────────────────────────
 const ROLE_COLORS: Record<string, string> = {
   doctor:       "bg-emerald-100 text-emerald-800",
@@ -360,6 +405,8 @@ export default function AdminPage() {
   const [createEmail, setCreateEmail] = useState("");
   const [createRole, setCreateRole] = useState<"doctor" | "nurse" | "pharmacist" | "receptionist" | "accountant" | "operator">("doctor");
   const [createSpec, setCreateSpec] = useState("");
+  const [createPracticeType, setCreatePracticeType] = useState<"specialist" | "consultative" | "">("");
+  const [createScheduleDays, setCreateScheduleDays] = useState<Record<number, DaySchedule>>({});
   const [createPassword, setCreatePassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -375,7 +422,15 @@ export default function AdminPage() {
   });
 
   const createStaffMutation = useMutation({
-    mutationFn: (body: { name: string; email: string; role: string; tempPassword: string; specialization?: string }) =>
+    mutationFn: (body: {
+      name: string;
+      email: string;
+      role: string;
+      tempPassword: string;
+      specialization?: string;
+      practiceType?: string;
+      schedule?: Array<{ dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes: number }>;
+    }) =>
       apiFetch("/users/create-staff", { method: "POST", body: JSON.stringify(body) }),
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ["staff"] });
@@ -383,6 +438,8 @@ export default function AdminPage() {
       setCreateEmail("");
       setCreateRole("doctor");
       setCreateSpec("");
+      setCreatePracticeType("");
+      setCreateScheduleDays({});
       setCreatePassword("");
       toast({
         title: "Account created",
@@ -483,7 +540,7 @@ export default function AdminPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label>Role</Label>
-              <Select value={createRole} onValueChange={(v: any) => setCreateRole(v)}>
+              <Select value={createRole} onValueChange={(v: any) => { setCreateRole(v); setCreateSpec(""); setCreatePracticeType(""); setCreateScheduleDays({}); }}>
                 <SelectTrigger className="mt-1">
                   <SelectValue />
                 </SelectTrigger>
@@ -499,17 +556,106 @@ export default function AdminPage() {
             </div>
             {createRole === "doctor" && (
               <div>
-                <Label htmlFor="createSpec">Specialization</Label>
-                <Input
-                  id="createSpec"
-                  placeholder="e.g. Cardiology"
-                  value={createSpec}
-                  onChange={e => setCreateSpec(e.target.value)}
-                  className="mt-1"
-                />
+                <Label>Specialization</Label>
+                <Select value={createSpec} onValueChange={setCreateSpec}>
+                  <SelectTrigger className="mt-1">
+                    <SelectValue placeholder="Select specialization…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SPECIALIZATIONS.map(s => (
+                      <SelectItem key={s} value={s}>{s}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
           </div>
+
+          {createRole === "doctor" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label>Practice Type</Label>
+                <Select value={createPracticeType} onValueChange={(v: any) => setCreatePracticeType(v)}>
+                  <SelectTrigger className="mt-1">
+                    <SelectValue placeholder="Select type (optional)…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="specialist">Specialist</SelectItem>
+                    <SelectItem value="consultative">Consultative</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground mt-1">Leave blank if not yet classified.</p>
+              </div>
+            </div>
+          )}
+
+          {createRole === "doctor" && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-primary" />
+                <Label className="text-sm font-medium">Working Days & Hours</Label>
+                <span className="text-xs text-muted-foreground">(optional — defaults to 09:00–17:00 all week)</span>
+              </div>
+              <div className="rounded-lg border border-border p-3 space-y-2">
+                {DAYS_OF_WEEK.map((day, index) => {
+                  const entry = createScheduleDays[index];
+                  const isChecked = !!entry;
+                  return (
+                    <div key={day} className="flex items-center gap-3 flex-wrap">
+                      <label className="flex items-center gap-2 w-28 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={e => {
+                            if (e.target.checked) {
+                              setCreateScheduleDays(prev => ({ ...prev, [index]: { startTime: "09:00", endTime: "17:00", slotDurationMinutes: 30 } }));
+                            } else {
+                              setCreateScheduleDays(prev => { const next = { ...prev }; delete next[index]; return next; });
+                            }
+                          }}
+                          className="accent-primary"
+                        />
+                        <span className="text-sm">{day}</span>
+                      </label>
+                      {isChecked && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <input
+                            type="time"
+                            value={entry.startTime}
+                            onChange={e => setCreateScheduleDays(prev => ({ ...prev, [index]: { ...prev[index], startTime: e.target.value } }))}
+                            className="border border-border rounded-md px-2 py-1 text-sm h-8 w-28"
+                          />
+                          <span className="text-xs text-muted-foreground">to</span>
+                          <input
+                            type="time"
+                            value={entry.endTime}
+                            onChange={e => setCreateScheduleDays(prev => ({ ...prev, [index]: { ...prev[index], endTime: e.target.value } }))}
+                            className="border border-border rounded-md px-2 py-1 text-sm h-8 w-28"
+                          />
+                          <Select
+                            value={String(entry.slotDurationMinutes)}
+                            onValueChange={v => setCreateScheduleDays(prev => ({ ...prev, [index]: { ...prev[index], slotDurationMinutes: parseInt(v) } }))}
+                          >
+                            <SelectTrigger className="h-8 w-28 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="10">10 min</SelectItem>
+                              <SelectItem value="15">15 min</SelectItem>
+                              <SelectItem value="20">20 min</SelectItem>
+                              <SelectItem value="30">30 min</SelectItem>
+                              <SelectItem value="45">45 min</SelectItem>
+                              <SelectItem value="60">60 min</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div>
             <Label htmlFor="createPassword">Temporary Password</Label>
@@ -557,6 +703,15 @@ export default function AdminPage() {
               role: createRole,
               tempPassword: createPassword,
               specialization: createSpec || undefined,
+              practiceType: createPracticeType || undefined,
+              schedule: Object.keys(createScheduleDays).length > 0
+                ? Object.entries(createScheduleDays).map(([day, s]) => ({
+                    dayOfWeek: parseInt(day),
+                    startTime: s.startTime,
+                    endTime: s.endTime,
+                    slotDurationMinutes: s.slotDurationMinutes,
+                  }))
+                : undefined,
             })}
             disabled={!createName || !createEmail || createPassword.length < 8 || createStaffMutation.isPending}
           >

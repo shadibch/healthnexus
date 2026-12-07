@@ -29,7 +29,7 @@ import { logger } from "../lib/logger";
 import { addLocalDays, configuredTimeZone, defaultScheduleRule, getScheduleRulesForDay, localTimeToUtc, minutesOfDay, partsInTimeZone, localDateText, SchedulingError, validTimeZone, validateAndLockSlot } from "../lib/scheduling";
 import { findNearestWithAvailability, weekdayOfDate } from "../lib/whatsapp-time";
 import { normalizeWhatsappPhone } from "../lib/whatsapp-phone";
-import { specializationMatches } from "../lib/specialization";
+import { specializationCondition, isGeneralPracticeRequest } from "../lib/specialization";
 
 const router: IRouter = Router();
 
@@ -768,32 +768,47 @@ router.get("/availability", async (req, res): Promise<void> => {
     ];
     if (parsed.data.doctor_id) doctorFilters.push(eq(doctorsTable.id, parsed.data.doctor_id));
     if (parsed.data.category_id) doctorFilters.push(eq(doctorsTable.categoryId, parsed.data.category_id));
-    let doctors = await getDb().select({
+
+    // Build specialization filter at the DB level instead of filtering in memory.
+    if (parsed.data.specialization) {
+      const requested = parsed.data.specialization;
+      if (isGeneralPracticeRequest(requested)) {
+        const gpCategories = await getDb()
+          .select({ id: doctorCategoriesTable.id })
+          .from(doctorCategoriesTable)
+          .where(or(ilike(doctorCategoriesTable.name, "%general%"), ilike(doctorCategoriesTable.name, "%family%")));
+        const gpCategoryIds = gpCategories.map(c => c.id);
+        const categoryMatch = gpCategoryIds.length > 1
+          ? inArray(doctorsTable.categoryId, gpCategoryIds)
+          : gpCategoryIds.length === 1
+            ? eq(doctorsTable.categoryId, gpCategoryIds[0])
+            : undefined;
+        doctorFilters.push(specializationCondition(requested, categoryMatch));
+      } else {
+        doctorFilters.push(specializationCondition(requested));
+      }
+    } else if (!parsed.data.doctor_id && !parsed.data.category_id) {
+      // No doctor/specialty/category filter means default to GP doctors.
+      const gpCategories = await getDb()
+        .select({ id: doctorCategoriesTable.id })
+        .from(doctorCategoriesTable)
+        .where(or(ilike(doctorCategoriesTable.name, "%general%"), ilike(doctorCategoriesTable.name, "%family%")));
+      const gpCategoryIds = gpCategories.map(c => c.id);
+      const categoryMatch = gpCategoryIds.length > 1
+        ? inArray(doctorsTable.categoryId, gpCategoryIds)
+        : gpCategoryIds.length === 1
+          ? eq(doctorsTable.categoryId, gpCategoryIds[0])
+          : undefined;
+      doctorFilters.push(specializationCondition("General Practice", categoryMatch));
+    }
+
+    const doctors = await getDb().select({
       id: doctorsTable.id,
       firstName: doctorsTable.firstName,
       lastName: doctorsTable.lastName,
       specialization: doctorsTable.specialization,
       categoryId: doctorsTable.categoryId,
     }).from(doctorsTable).where(and(...doctorFilters)).limit(200);
-    const requestedSpecialty = parsed.data.specialization?.toLowerCase();
-    if (requestedSpecialty) {
-      if (["gp", "general practice", "general_practice", "general practitioner", "general medicine", "family medicine"].includes(requestedSpecialty)) {
-        const categories = await getDb().select({ id: doctorCategoriesTable.id }).from(doctorCategoriesTable)
-          .where(or(ilike(doctorCategoriesTable.name, "%general%"), ilike(doctorCategoriesTable.name, "%family%")));
-        const categoryIds = new Set(categories.map((category) => category.id));
-        doctors = doctors.filter((doctor) => specializationMatches(doctor.specialization, parsed.data.specialization!)
-          || (doctor.categoryId != null && categoryIds.has(doctor.categoryId)));
-      } else {
-        doctors = doctors.filter((doctor) => specializationMatches(doctor.specialization, parsed.data.specialization!));
-      }
-    } else if (!parsed.data.doctor_id && !parsed.data.category_id) {
-      // No requested doctor or specialty means GP/general practice by default.
-      const categories = await getDb().select({ id: doctorCategoriesTable.id }).from(doctorCategoriesTable)
-        .where(or(ilike(doctorCategoriesTable.name, "%general%"), ilike(doctorCategoriesTable.name, "%family%")));
-      const categoryIds = new Set(categories.map((category) => category.id));
-      doctors = doctors.filter((doctor) => specializationMatches(doctor.specialization, "General Practice")
-        || (doctor.categoryId != null && categoryIds.has(doctor.categoryId)));
-    }
 
     if (doctors.length === 0) {
       ok(res, {
