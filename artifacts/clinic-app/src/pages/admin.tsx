@@ -19,6 +19,10 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
+} from "@/components/ui/command";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,7 +39,7 @@ import {
   Database, Download, RotateCcw, Trash2, ShieldAlert, CalendarClock,
   HardDriveDownload, RefreshCw, Eye, EyeOff, Copy, Check, Plus, Mail, X,
   UserX, UserCheck,
-  KeyRound, Calendar,
+  KeyRound, Calendar, ChevronsUpDown,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -405,6 +409,7 @@ export default function AdminPage() {
   const [createEmail, setCreateEmail] = useState("");
   const [createRole, setCreateRole] = useState<"doctor" | "nurse" | "pharmacist" | "receptionist" | "accountant" | "operator">("doctor");
   const [createSpec, setCreateSpec] = useState("");
+  const [specOpen, setSpecOpen] = useState(false);
   const [createPracticeType, setCreatePracticeType] = useState<"specialist" | "consultative" | "">("");
   const [createScheduleDays, setCreateScheduleDays] = useState<Record<number, DaySchedule>>({});
   const [createPassword, setCreatePassword] = useState("");
@@ -438,6 +443,7 @@ export default function AdminPage() {
       setCreateEmail("");
       setCreateRole("doctor");
       setCreateSpec("");
+      setSpecOpen(false);
       setCreatePracticeType("");
       setCreateScheduleDays({});
       setCreatePassword("");
@@ -540,7 +546,7 @@ export default function AdminPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label>Role</Label>
-              <Select value={createRole} onValueChange={(v: any) => { setCreateRole(v); setCreateSpec(""); setCreatePracticeType(""); setCreateScheduleDays({}); }}>
+              <Select value={createRole} onValueChange={(v: any) => { setCreateRole(v); setCreateSpec(""); setSpecOpen(false); setCreatePracticeType(""); setCreateScheduleDays({}); }}>
                 <SelectTrigger className="mt-1">
                   <SelectValue />
                 </SelectTrigger>
@@ -557,16 +563,41 @@ export default function AdminPage() {
             {createRole === "doctor" && (
               <div>
                 <Label>Specialization</Label>
-                <Select value={createSpec} onValueChange={setCreateSpec}>
-                  <SelectTrigger className="mt-1">
-                    <SelectValue placeholder="Select specialization…" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SPECIALIZATIONS.map(s => (
-                      <SelectItem key={s} value={s}>{s}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Popover open={specOpen} onOpenChange={setSpecOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      role="combobox"
+                      aria-expanded={specOpen}
+                      className="mt-1 w-full justify-between font-normal"
+                    >
+                      <span className={cn("truncate", !createSpec && "text-muted-foreground")}>
+                        {createSpec || "Select specialization…"}
+                      </span>
+                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="p-0 w-[var(--radix-popover-trigger-width)]" align="start">
+                    <Command>
+                      <CommandInput placeholder="Search specialization…" />
+                      <CommandList>
+                        <CommandEmpty>No specialization found.</CommandEmpty>
+                        <CommandGroup>
+                          {SPECIALIZATIONS.map(s => (
+                            <CommandItem
+                              key={s}
+                              value={s}
+                              onSelect={val => { setCreateSpec(val); setSpecOpen(false); }}
+                            >
+                              <Check className={cn("mr-2 h-4 w-4 shrink-0", createSpec === s ? "opacity-100" : "opacity-0")} />
+                              {s}
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
               </div>
             )}
           </div>
