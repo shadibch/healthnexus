@@ -540,7 +540,11 @@ export default function AdminPage() {
     setEditPracticeType((s.doctorProfile?.practiceType as "specialist" | "consultative" | "") ?? "");
     const days: Record<number, DaySchedule> = {};
     for (const entry of s.doctorProfile?.schedule ?? []) {
-      days[entry.dayOfWeek] = { startTime: entry.startTime, endTime: entry.endTime, slotDurationMinutes: entry.slotDurationMinutes };
+      days[entry.dayOfWeek] = {
+        startTime: (entry.startTime ?? "").slice(0, 5),
+        endTime: (entry.endTime ?? "").slice(0, 5),
+        slotDurationMinutes: entry.slotDurationMinutes,
+      };
     }
     setEditScheduleDays(days);
   };
