@@ -723,7 +723,7 @@ const availabilityQuery = z.object({
   doctor_id: z.coerce.number().int().positive().optional(),
   category_id: z.coerce.number().int().positive().optional(),
   specialization: z.string().max(100).optional(),
-  practice_type: z.enum(["specialist", "consultative"]).optional(),
+  practice_type: z.string().optional().transform(v => v ? v.toLowerCase() : v).pipe(z.enum(["specialist", "consultative"]).optional()),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   preferred_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   duration: z.coerce.number().int().positive().max(240).optional(),
