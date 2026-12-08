@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "Bash(node *)"
+      "Bash(node *)",
+      "Bash(curl -s \"https://healthnexus-api.onrender.com/api/whatsapp/availability?medical_center_id=2&date=2026-12-13&specialization=Orthopedic%20Surgeon&lang=en\" -H \"Authorization: Bearer hnwa_aG99I2vtzyAJKoRK5vkj99DRXka9QNq23Vt8N6Rr2e8\")",
+      "Bash(python -m json.tool)"
     ]
   }
 }
