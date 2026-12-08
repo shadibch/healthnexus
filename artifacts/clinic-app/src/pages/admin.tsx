@@ -46,6 +46,20 @@ import { cn } from "@/lib/utils";
 import TriageMessageChat from "@/components/TriageMessageChat";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
+interface DoctorScheduleEntry {
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  slotDurationMinutes: number;
+}
+
+interface DoctorProfile {
+  id: number;
+  specialization: string;
+  practiceType: string | null;
+  schedule: DoctorScheduleEntry[];
+}
+
 interface StaffUser {
   id: number;
   name: string | null;
@@ -54,6 +68,7 @@ interface StaffUser {
   roles: string[];
   deactivated: boolean;
   aiAssistantEnabled: boolean;
+  doctorProfile?: DoctorProfile;
 }
 
 interface StaffInvite {
@@ -937,6 +952,44 @@ export default function AdminPage() {
                             )
                           )}
                         </div>
+
+                        {/* Doctor profile details */}
+                        {s.doctorProfile && (
+                          <div className="mt-3 pt-3 border-t border-border/50 space-y-2">
+                            <div className="flex flex-wrap gap-2 items-center">
+                              <span className="text-xs text-muted-foreground font-medium">Specialization:</span>
+                              <span className="text-xs font-medium">{s.doctorProfile.specialization}</span>
+                              {s.doctorProfile.practiceType && (
+                                <Badge className={cn(
+                                  "text-xs px-1.5 py-0",
+                                  s.doctorProfile.practiceType === "specialist"
+                                    ? "bg-violet-100 text-violet-700"
+                                    : "bg-teal-100 text-teal-700"
+                                )}>
+                                  {s.doctorProfile.practiceType === "specialist" ? "Specialist" : "Consultative"}
+                                </Badge>
+                              )}
+                            </div>
+                            {s.doctorProfile.schedule.length > 0 ? (
+                              <div>
+                                <span className="text-xs text-muted-foreground font-medium block mb-1">Working hours:</span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {s.doctorProfile.schedule.map(entry => (
+                                    <span
+                                      key={entry.dayOfWeek}
+                                      className="inline-flex items-center gap-1 text-xs bg-muted rounded px-2 py-0.5"
+                                    >
+                                      <span className="font-medium">{DAYS_OF_WEEK[entry.dayOfWeek]?.slice(0, 3)}</span>
+                                      <span className="text-muted-foreground">{entry.startTime}–{entry.endTime}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">No schedule set — defaults to 09:00–17:00 all week.</p>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}

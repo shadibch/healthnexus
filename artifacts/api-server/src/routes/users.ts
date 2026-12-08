@@ -1,6 +1,7 @@
 ﻿import { Router, type IRouter } from "express";
 import { eq } from "drizzle-orm";
 import { pool, usersTable, medicalCentersTable, staffInvitesTable, doctorsTable, doctorSchedulesTable, patientsTable } from "@workspace/db";
+import { inArray } from "drizzle-orm";
 import { requireAuth, getSessionUser, primaryRole } from "../lib/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -450,7 +451,53 @@ router.get("/users/staff", requireAuth, async (req, res): Promise<void> => {
 
   const staff = await getDb().select().from(usersTable).where(eq(usersTable.medicalCenterId, session.medicalCenterId));
   const invites = await getDb().select().from(staffInvitesTable).where(eq(staffInvitesTable.medicalCenterId, session.medicalCenterId));
-  res.json({ staff, invites });
+
+  // Enrich doctor staff members with their profile + schedule.
+  const doctorUserIds = staff.filter(u => (u.roles ?? []).includes("doctor") || u.role === "doctor").map(u => u.id);
+  let doctorProfiles: Array<{ userId: number | null; id: number; specialization: string; practiceType: string | null }> = [];
+  let schedules: Array<{ doctorId: number; dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes: number }> = [];
+
+  if (doctorUserIds.length > 0) {
+    doctorProfiles = await getDb().select({
+      id: doctorsTable.id,
+      userId: doctorsTable.userId,
+      specialization: doctorsTable.specialization,
+      practiceType: doctorsTable.practiceType,
+    }).from(doctorsTable).where(inArray(doctorsTable.userId, doctorUserIds));
+
+    const doctorIds = doctorProfiles.map(d => d.id);
+    if (doctorIds.length > 0) {
+      schedules = await getDb().select({
+        doctorId: doctorSchedulesTable.doctorId,
+        dayOfWeek: doctorSchedulesTable.dayOfWeek,
+        startTime: doctorSchedulesTable.startTime,
+        endTime: doctorSchedulesTable.endTime,
+        slotDurationMinutes: doctorSchedulesTable.slotDurationMinutes,
+      }).from(doctorSchedulesTable).where(inArray(doctorSchedulesTable.doctorId, doctorIds));
+    }
+  }
+
+  const profileByUserId = new Map(doctorProfiles.map(d => [d.userId, d]));
+  const schedulesByDoctorId = new Map<number, typeof schedules>();
+  for (const s of schedules) {
+    if (!schedulesByDoctorId.has(s.doctorId)) schedulesByDoctorId.set(s.doctorId, []);
+    schedulesByDoctorId.get(s.doctorId)!.push(s);
+  }
+
+  const enrichedStaff = staff.map(u => {
+    const profile = profileByUserId.get(u.id);
+    return {
+      ...u,
+      doctorProfile: profile ? {
+        id: profile.id,
+        specialization: profile.specialization,
+        practiceType: profile.practiceType,
+        schedule: (schedulesByDoctorId.get(profile.id) ?? []).sort((a, b) => a.dayOfWeek - b.dayOfWeek),
+      } : undefined,
+    };
+  });
+
+  res.json({ staff: enrichedStaff, invites });
 });
 
 // ── PATCH /users/:id/roles ────────────────────────────────────────────────────
