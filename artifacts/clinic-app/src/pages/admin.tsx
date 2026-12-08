@@ -428,6 +428,13 @@ export default function AdminPage() {
   const [createPracticeType, setCreatePracticeType] = useState<"specialist" | "consultative" | "">("");
   const [createScheduleDays, setCreateScheduleDays] = useState<Record<number, DaySchedule>>({});
   const [createPassword, setCreatePassword] = useState("");
+
+  // ── Edit doctor profile state ──────────────────────────────────────────────
+  const [editTarget, setEditTarget] = useState<StaffUser | null>(null);
+  const [editSpec, setEditSpec] = useState("");
+  const [editSpecOpen, setEditSpecOpen] = useState(false);
+  const [editPracticeType, setEditPracticeType] = useState<"specialist" | "consultative" | "">("");
+  const [editScheduleDays, setEditScheduleDays] = useState<Record<number, DaySchedule>>({});
   const [showPassword, setShowPassword] = useState(false);
   const [copied, setCopied] = useState(false);
   const [resetTarget, setResetTarget] = useState<StaffUser | null>(null);
@@ -508,6 +515,35 @@ export default function AdminPage() {
       apiFetch("/users/ai-assistant", { method: "PATCH", body: JSON.stringify({ enabled, targetUserId: userId }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["staff"] }),
   });
+
+  const editDoctorMutation = useMutation({
+    mutationFn: ({ userId, body }: {
+      userId: number;
+      body: {
+        specialization?: string;
+        practiceType?: "specialist" | "consultative" | null;
+        schedule?: Array<{ dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes: number }>;
+      };
+    }) => apiFetch(`/users/${userId}/doctor-profile`, { method: "PATCH", body: JSON.stringify(body) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["staff"] });
+      setEditTarget(null);
+      toast({ title: "Doctor profile updated" });
+    },
+    onError: (e: Error) => toast({ title: "Failed to update doctor profile", description: e.message, variant: "destructive" }),
+  });
+
+  const openEditDoctor = (s: StaffUser) => {
+    setEditTarget(s);
+    setEditSpec(s.doctorProfile?.specialization ?? "");
+    setEditSpecOpen(false);
+    setEditPracticeType((s.doctorProfile?.practiceType as "specialist" | "consultative" | "") ?? "");
+    const days: Record<number, DaySchedule> = {};
+    for (const entry of s.doctorProfile?.schedule ?? []) {
+      days[entry.dayOfWeek] = { startTime: entry.startTime, endTime: entry.endTime, slotDurationMinutes: entry.slotDurationMinutes };
+    }
+    setEditScheduleDays(days);
+  };
 
   const allStaff = data?.staff ?? [];
   const doctors = allStaff.filter(s => (s.roles ?? []).includes("doctor"));
@@ -955,6 +991,18 @@ export default function AdminPage() {
 
                         {/* Doctor profile details */}
                         {s.doctorProfile && (
+                          <div className="mt-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="gap-1.5 text-xs h-7 border-dashed text-primary"
+                              onClick={() => openEditDoctor(s)}
+                            >
+                              <Calendar className="w-3 h-3" /> Edit Profile & Schedule
+                            </Button>
+                          </div>
+                        )}
+                        {s.doctorProfile && (
                           <div className="mt-3 pt-3 border-t border-border/50 space-y-2">
                             <div className="flex flex-wrap gap-2 items-center">
                               <span className="text-xs text-muted-foreground font-medium">Specialization:</span>
@@ -1089,6 +1137,164 @@ export default function AdminPage() {
                 Reset Password
               </Button>
             )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Edit Doctor Profile Dialog ── */}
+      <Dialog open={!!editTarget} onOpenChange={open => { if (!open && !editDoctorMutation.isPending) setEditTarget(null); }}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit Doctor Profile</DialogTitle>
+            <DialogDescription>
+              Update specialization, practice type, and working schedule for {editTarget?.name ?? editTarget?.email}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            {/* Specialization */}
+            <div>
+              <Label>Specialization</Label>
+              <Popover open={editSpecOpen} onOpenChange={setEditSpecOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={editSpecOpen}
+                    className="mt-1 w-full justify-between font-normal"
+                  >
+                    <span className={cn("truncate", !editSpec && "text-muted-foreground")}>
+                      {editSpec || "Select specialization…"}
+                    </span>
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="p-0 w-[var(--radix-popover-trigger-width)]" align="start">
+                  <Command>
+                    <CommandInput placeholder="Search specialization…" />
+                    <CommandList>
+                      <CommandEmpty>No specialization found.</CommandEmpty>
+                      <CommandGroup>
+                        {SPECIALIZATIONS.map(s => (
+                          <CommandItem
+                            key={s}
+                            value={s}
+                            onSelect={val => { setEditSpec(val); setEditSpecOpen(false); }}
+                          >
+                            <Check className={cn("mr-2 h-4 w-4 shrink-0", editSpec === s ? "opacity-100" : "opacity-0")} />
+                            {s}
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+            </div>
+
+            {/* Practice Type */}
+            <div>
+              <Label>Practice Type</Label>
+              <Select value={editPracticeType} onValueChange={(v: any) => setEditPracticeType(v)}>
+                <SelectTrigger className="mt-1">
+                  <SelectValue placeholder="Select type (optional)…" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="specialist">Specialist</SelectItem>
+                  <SelectItem value="consultative">Consultative</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Schedule */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-primary" />
+                <Label className="text-sm font-medium">Working Days & Hours</Label>
+              </div>
+              <div className="rounded-lg border border-border p-3 space-y-2">
+                {DAYS_OF_WEEK.map((day, index) => {
+                  const entry = editScheduleDays[index];
+                  const isChecked = !!entry;
+                  return (
+                    <div key={day} className="flex items-center gap-3 flex-wrap">
+                      <label className="flex items-center gap-2 w-28 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={e => {
+                            if (e.target.checked) {
+                              setEditScheduleDays(prev => ({ ...prev, [index]: { startTime: "09:00", endTime: "17:00", slotDurationMinutes: 30 } }));
+                            } else {
+                              setEditScheduleDays(prev => { const next = { ...prev }; delete next[index]; return next; });
+                            }
+                          }}
+                          className="accent-primary"
+                        />
+                        <span className="text-sm">{day}</span>
+                      </label>
+                      {isChecked && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <input
+                            type="time"
+                            value={entry.startTime}
+                            onChange={e => setEditScheduleDays(prev => ({ ...prev, [index]: { ...prev[index], startTime: e.target.value } }))}
+                            className="border border-border rounded-md px-2 py-1 text-sm h-8 w-28"
+                          />
+                          <span className="text-xs text-muted-foreground">to</span>
+                          <input
+                            type="time"
+                            value={entry.endTime}
+                            onChange={e => setEditScheduleDays(prev => ({ ...prev, [index]: { ...prev[index], endTime: e.target.value } }))}
+                            className="border border-border rounded-md px-2 py-1 text-sm h-8 w-28"
+                          />
+                          <Select
+                            value={String(entry.slotDurationMinutes)}
+                            onValueChange={v => setEditScheduleDays(prev => ({ ...prev, [index]: { ...prev[index], slotDurationMinutes: parseInt(v) } }))}
+                          >
+                            <SelectTrigger className="h-8 w-28 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="10">10 min</SelectItem>
+                              <SelectItem value="15">15 min</SelectItem>
+                              <SelectItem value="20">20 min</SelectItem>
+                              <SelectItem value="30">30 min</SelectItem>
+                              <SelectItem value="45">45 min</SelectItem>
+                              <SelectItem value="60">60 min</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditTarget(null)} disabled={editDoctorMutation.isPending}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => editTarget && editDoctorMutation.mutate({
+                userId: editTarget.id,
+                body: {
+                  specialization: editSpec || undefined,
+                  practiceType: editPracticeType || null,
+                  schedule: Object.entries(editScheduleDays).map(([day, s]) => ({
+                    dayOfWeek: parseInt(day),
+                    startTime: s.startTime,
+                    endTime: s.endTime,
+                    slotDurationMinutes: s.slotDurationMinutes,
+                  })),
+                },
+              })}
+              disabled={editDoctorMutation.isPending}
+            >
+              {editDoctorMutation.isPending ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />Saving…</> : "Save Changes"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

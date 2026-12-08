@@ -1,7 +1,6 @@
 ﻿import { Router, type IRouter } from "express";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { pool, usersTable, medicalCentersTable, staffInvitesTable, doctorsTable, doctorSchedulesTable, patientsTable } from "@workspace/db";
-import { inArray } from "drizzle-orm";
 import { requireAuth, getSessionUser, primaryRole } from "../lib/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -498,6 +497,68 @@ router.get("/users/staff", requireAuth, async (req, res): Promise<void> => {
   });
 
   res.json({ staff: enrichedStaff, invites });
+});
+
+// ── PATCH /users/:id/doctor-profile ──────────────────────────────────────────
+const UpdateDoctorProfileBody = z.object({
+  specialization: z.string().min(1).optional(),
+  practiceType: z.enum(["specialist", "consultative"]).nullable().optional(),
+  schedule: z.array(ScheduleEntrySchema).max(14).optional(),
+});
+
+router.patch("/users/:id/doctor-profile", requireAuth, async (req, res): Promise<void> => {
+  const session = getSessionUser(req)!;
+  if (!session.roles.includes("admin") || !session.medicalCenterId) {
+    res.status(403).json({ error: "Admin only" });
+    return;
+  }
+
+  const targetId = Number(req.params.id);
+  if (!Number.isSafeInteger(targetId) || targetId <= 0) {
+    res.status(400).json({ error: "Invalid user id" });
+    return;
+  }
+
+  const parsed = UpdateDoctorProfileBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  const doctor = await getDb().query.doctorsTable.findFirst({
+    where: eq(doctorsTable.userId, targetId),
+  });
+  if (!doctor) {
+    res.status(404).json({ error: "Doctor profile not found for this user" });
+    return;
+  }
+
+  const { specialization, practiceType, schedule } = parsed.data;
+
+  const updates: Record<string, unknown> = {};
+  if (specialization !== undefined) updates.specialization = specialization;
+  if (practiceType !== undefined) updates.practiceType = practiceType;
+
+  if (Object.keys(updates).length > 0) {
+    await getDb().update(doctorsTable).set(updates as any).where(eq(doctorsTable.id, doctor.id));
+  }
+
+  if (schedule !== undefined) {
+    await getDb().delete(doctorSchedulesTable).where(eq(doctorSchedulesTable.doctorId, doctor.id));
+    if (schedule.length > 0) {
+      await getDb().insert(doctorSchedulesTable).values(
+        schedule.map(s => ({
+          doctorId: doctor.id,
+          dayOfWeek: s.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          slotDurationMinutes: s.slotDurationMinutes,
+        })),
+      );
+    }
+  }
+
+  res.json({ ok: true });
 });
 
 // ── PATCH /users/:id/roles ────────────────────────────────────────────────────
