@@ -111,10 +111,11 @@ const availabilityQuery = z.object({
   lang: z.string().max(10).optional(),
 });
 
-router.get("/availability", async (req, res): Promise<void> => {
+async function handleAvailability(req: any, res: any): Promise<void> {
   const auth = getAuth(res);
   if (!auth) return;
-  const parsed = availabilityQuery.safeParse(req.query);
+  const src = req.method === "POST" ? req.body : req.query;
+  const parsed = availabilityQuery.safeParse(src);
   if (!parsed.success) {
     fail(res, 400, "INVALID_REQUEST", "Provide medical_center_id and date (YYYY-MM-DD)");
     return;
@@ -249,13 +250,15 @@ router.get("/availability", async (req, res): Promise<void> => {
     }
     throw error;
   }
-});
+}
+router.get("/availability", handleAvailability);
+router.post("/availability", handleAvailability);
 
 // ── POST /api/voice/patient ───────────────────────────────────────────────────
 
 const patientBody = z.object({
   medical_center_id: z.unknown(),
-  phone: z.string().min(1).max(40),
+  phone: z.coerce.string().min(1).max(40),
   first_name: z.string().trim().min(1).max(100).optional(),
   last_name: z.string().trim().min(1).max(100).optional(),
   gender: z.enum(["male", "female", "other"]).optional(),
@@ -268,7 +271,8 @@ router.post("/patient", async (req, res): Promise<void> => {
   if (!auth) return;
   const parsed = patientBody.safeParse(req.body);
   if (!parsed.success) {
-    fail(res, 400, "INVALID_REQUEST", "phone and medical_center_id are required");
+    const fields = parsed.error.issues.map(i => i.path.join(".")).filter(Boolean);
+    fail(res, 400, "INVALID_REQUEST", fields.length ? `Missing or invalid: ${fields.join(", ")}` : "phone and medical_center_id are required");
     return;
   }
   if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
@@ -529,14 +533,15 @@ router.post("/book", async (req, res): Promise<void> => {
 const appointmentsQuery = z.object({
   medical_center_id: z.unknown(),
   patient_id: z.coerce.number().int().positive(),
-  phone: z.string().min(1).max(40),
+  phone: z.coerce.string().min(1).max(40),
   lang: z.string().max(10).optional(),
 });
 
-router.get("/appointments", async (req, res): Promise<void> => {
+async function handleAppointments(req: any, res: any): Promise<void> {
   const auth = getAuth(res);
   if (!auth) return;
-  const parsed = appointmentsQuery.safeParse(req.query);
+  const src = req.method === "POST" ? req.body : req.query;
+  const parsed = appointmentsQuery.safeParse(src);
   if (!parsed.success) {
     fail(res, 400, "INVALID_REQUEST", "patient_id, phone, and medical_center_id are required");
     return;
@@ -595,7 +600,9 @@ router.get("/appointments", async (req, res): Promise<void> => {
         : null,
     })),
   });
-});
+}
+router.get("/appointments", handleAppointments);
+router.post("/appointments", handleAppointments);
 
 // ── POST /api/voice/cancel ────────────────────────────────────────────────────
 
