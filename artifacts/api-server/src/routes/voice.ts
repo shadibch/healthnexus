@@ -143,7 +143,9 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!,
     ];
     if (parsed.data.doctor_id) doctorFilters.push(eq(doctorsTable.id, parsed.data.doctor_id));
-    if (parsed.data.practice_type) doctorFilters.push(eq(doctorsTable.practiceType, parsed.data.practice_type));
+    if (parsed.data.practice_type) doctorFilters.push(
+      or(eq(doctorsTable.practiceType, parsed.data.practice_type), isNull(doctorsTable.practiceType))!
+    );
 
     if (parsed.data.specialization) {
       const requested = parsed.data.specialization;

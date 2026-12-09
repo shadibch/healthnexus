@@ -769,7 +769,9 @@ router.get("/availability", async (req, res): Promise<void> => {
     ];
     if (parsed.data.doctor_id) doctorFilters.push(eq(doctorsTable.id, parsed.data.doctor_id));
     if (parsed.data.category_id) doctorFilters.push(eq(doctorsTable.categoryId, parsed.data.category_id));
-    if (parsed.data.practice_type) doctorFilters.push(eq(doctorsTable.practiceType, parsed.data.practice_type));
+    if (parsed.data.practice_type) doctorFilters.push(
+      or(eq(doctorsTable.practiceType, parsed.data.practice_type), isNull(doctorsTable.practiceType))!
+    );
 
     // Build specialization filter at the DB level instead of filtering in memory.
     if (parsed.data.specialization) {
