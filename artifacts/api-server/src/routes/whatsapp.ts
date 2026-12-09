@@ -822,6 +822,7 @@ router.get("/availability", async (req, res): Promise<void> => {
           button: "Available times",
           sections: [{ title: "Appointments", rows: [] }],
         },
+        debug: { reason: "no_doctors_matched", filters: { specialization: parsed.data.specialization, practice_type: parsed.data.practice_type } },
       });
       return;
     }
@@ -930,6 +931,12 @@ router.get("/availability", async (req, res): Promise<void> => {
       action: {
         button: "Available times",
         sections: [{ title: "Appointments", rows }],
+      },
+      debug: {
+        doctors_found: doctors.length,
+        doctors: doctors.map(d => ({ id: d.id, name: `${d.firstName} ${d.lastName}`, specialization: d.specialization, categoryId: d.categoryId })),
+        searched_dates: searchDates,
+        slots_found: availableSlots.length,
       },
     });
   } catch (error) {
