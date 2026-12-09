@@ -503,6 +503,7 @@ router.get("/users/staff", requireAuth, async (req, res): Promise<void> => {
 const UpdateDoctorProfileBody = z.object({
   specialization: z.string().min(1).optional(),
   practiceType: z.enum(["specialist", "consultative"]).nullable().optional(),
+  googleCalendarId: z.string().max(300).nullable().optional(),
   schedule: z.array(ScheduleEntrySchema).max(14).optional(),
 });
 
@@ -533,11 +534,12 @@ router.patch("/users/:id/doctor-profile", requireAuth, async (req, res): Promise
     return;
   }
 
-  const { specialization, practiceType, schedule } = parsed.data;
+  const { specialization, practiceType, googleCalendarId, schedule } = parsed.data;
 
   const updates: Record<string, unknown> = {};
   if (specialization !== undefined) updates.specialization = specialization;
   if (practiceType !== undefined) updates.practiceType = practiceType;
+  if (googleCalendarId !== undefined) updates.googleCalendarId = googleCalendarId;
 
   if (Object.keys(updates).length > 0) {
     await getDb().update(doctorsTable).set(updates as any).where(eq(doctorsTable.id, doctor.id));

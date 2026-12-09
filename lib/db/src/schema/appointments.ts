@@ -13,6 +13,7 @@ export const appointmentsTable = pgTable("appointments", {
   source: text("source").notNull().default("clinic"),
   notes: text("notes"),
   queueNumber: integer("queue_number"),
+  googleCalendarEventId: text("google_calendar_event_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

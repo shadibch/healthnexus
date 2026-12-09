@@ -24,6 +24,7 @@ import remindersRouter from "./reminders";
 import feedbackRouter from "./feedback";
 import triageRouter from "./triage";
 import whatsappRouter from "./whatsapp";
+import voiceRouter from "./voice";
 
 const router: IRouter = Router();
 
@@ -52,5 +53,6 @@ router.use(remindersRouter);
 router.use(feedbackRouter);
 router.use(triageRouter);
 router.use("/whatsapp", whatsappRouter);
+router.use("/voice", voiceRouter);
 
 export default router;

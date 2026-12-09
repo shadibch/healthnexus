@@ -20,6 +20,7 @@ export const doctorsTable = pgTable("doctors", {
   clinicAddress: text("clinic_address"),
   categoryId: integer("category_id"),                                       // FK → doctor_categories.id
   medicalCenterId: integer("medical_center_id"),
+  googleCalendarId: text("google_calendar_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

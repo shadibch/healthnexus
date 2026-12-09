@@ -60,6 +60,7 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api", attachSessionUser);
 app.use("/api/whatsapp", whatsappIntegrationAuth);
+app.use("/api/voice", whatsappIntegrationAuth);
 app.use("/api", tenantMiddleware);
 app.use("/api", router);
 

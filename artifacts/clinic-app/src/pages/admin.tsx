@@ -435,6 +435,7 @@ export default function AdminPage() {
   const [editSpecOpen, setEditSpecOpen] = useState(false);
   const [editPracticeType, setEditPracticeType] = useState<"specialist" | "consultative" | "">("");
   const [editScheduleDays, setEditScheduleDays] = useState<Record<number, DaySchedule>>({});
+  const [editGoogleCalendarId, setEditGoogleCalendarId] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [copied, setCopied] = useState(false);
   const [resetTarget, setResetTarget] = useState<StaffUser | null>(null);
@@ -547,6 +548,7 @@ export default function AdminPage() {
       };
     }
     setEditScheduleDays(days);
+    setEditGoogleCalendarId((s.doctorProfile as any)?.googleCalendarId ?? "");
   };
 
   const allStaff = data?.staff ?? [];
@@ -1210,6 +1212,19 @@ export default function AdminPage() {
               </Select>
             </div>
 
+            {/* Google Calendar */}
+            <div className="space-y-1.5">
+              <Label className="text-sm font-medium">Google Calendar ID</Label>
+              <input
+                type="text"
+                placeholder="e.g. abc123@group.calendar.google.com"
+                value={editGoogleCalendarId}
+                onChange={e => setEditGoogleCalendarId(e.target.value)}
+                className="w-full border border-border rounded-md px-3 py-1.5 text-sm"
+              />
+              <p className="text-xs text-muted-foreground">Paste the doctor's Google Calendar ID here to sync appointments automatically.</p>
+            </div>
+
             {/* Schedule */}
             <div className="space-y-2">
               <div className="flex items-center gap-2">
@@ -1287,6 +1302,7 @@ export default function AdminPage() {
                 body: {
                   specialization: editSpec || undefined,
                   practiceType: editPracticeType || null,
+                  googleCalendarId: editGoogleCalendarId.trim() || null,
                   schedule: Object.entries(editScheduleDays).map(([day, s]) => ({
                     dayOfWeek: parseInt(day),
                     startTime: s.startTime,
