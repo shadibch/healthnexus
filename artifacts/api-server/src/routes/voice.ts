@@ -28,7 +28,6 @@ import {
 import { findNearestWithAvailability } from "../lib/whatsapp-time";
 import { specializationCondition, isGeneralPracticeRequest } from "../lib/specialization";
 import { sendEmail } from "../lib/mailer";
-import { createCalendarEvent, deleteCalendarEvent } from "../lib/google-calendar";
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
@@ -415,12 +414,10 @@ router.post("/book", async (req, res): Promise<void> => {
       const [doctor] = await tx.select({
         firstName: doctorsTable.firstName,
         lastName: doctorsTable.lastName,
-        googleCalendarId: doctorsTable.googleCalendarId,
       }).from(doctorsTable).where(eq(doctorsTable.id, slot.d)).limit(1);
       const docName = doctor
         ? doctorFullName(doctor.firstName, doctor.lastName)
         : `Doctor #${slot.d}`;
-      const doctorCalendarId = doctor?.googleCalendarId ?? null;
 
       // Queue number only matters for same-day appointments
       let queueNumber: number | null = null;
@@ -456,30 +453,11 @@ router.post("/book", async (req, res): Promise<void> => {
         actorId: auth.id,
       });
 
-      return { appointment, slotInfo, docName, patient, doctorCalendarId };
+      return { appointment, slotInfo, docName, patient };
     });
 
     const confirmedAt = result.appointment.scheduledAt;
     const readable = readableDateTime(confirmedAt, timeZone, lang);
-
-    // Sync to doctor's Google Calendar (non-blocking, non-fatal)
-    if (result.doctorCalendarId) {
-      const endAt = new Date(confirmedAt.getTime() + result.slotInfo.durationMinutes * 60_000);
-      const eventId = await createCalendarEvent({
-        calendarId: result.doctorCalendarId,
-        summary: `${result.docName} — ${result.patient.firstName} ${result.patient.lastName}`,
-        description: `Patient: ${result.patient.firstName} ${result.patient.lastName}\nType: ${parsed.data.appointment_type}\nBooked via: Voice`,
-        startIso: confirmedAt.toISOString(),
-        endIso: endAt.toISOString(),
-        timeZone,
-        attendeeEmail: parsed.data.email_to ?? result.patient.email ?? null,
-      });
-      if (eventId) {
-        await getDb().update(appointmentsTable)
-          .set({ googleCalendarEventId: eventId })
-          .where(eq(appointmentsTable.id, result.appointment.id));
-      }
-    }
 
     const emailTarget = parsed.data.email_to ?? result.patient.email ?? null;
     let emailSent = false;
@@ -654,7 +632,6 @@ router.post("/cancel", async (req, res): Promise<void> => {
       doctorId: appointmentsTable.doctorId,
       scheduledAt: appointmentsTable.scheduledAt,
       status: appointmentsTable.status,
-      googleCalendarEventId: appointmentsTable.googleCalendarEventId,
     }).from(appointmentsTable).where(and(
       eq(appointmentsTable.id, parsed.data.appointment_id),
       eq(appointmentsTable.patientId, parsed.data.patient_id),
@@ -677,7 +654,7 @@ router.post("/cancel", async (req, res): Promise<void> => {
       previousScheduledAt: row.scheduledAt,
       actorId: auth.id,
     });
-    return { cancelled, error: null, doctorId: row.doctorId, calendarEventId: row.googleCalendarEventId };
+    return { cancelled, error: null };
   });
 
   if (result.error) {
@@ -692,15 +669,6 @@ router.post("/cancel", async (req, res): Promise<void> => {
           : "This appointment cannot be cancelled",
     );
     return;
-  }
-
-  // Remove from doctor's Google Calendar (non-fatal)
-  if (result.calendarEventId) {
-    const [doc] = await getDb().select({ googleCalendarId: doctorsTable.googleCalendarId })
-      .from(doctorsTable).where(eq(doctorsTable.id, result.doctorId!)).limit(1);
-    if (doc?.googleCalendarId) {
-      await deleteCalendarEvent(doc.googleCalendarId, result.calendarEventId);
-    }
   }
 
   ok(res, {
