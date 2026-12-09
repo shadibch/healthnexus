@@ -17,7 +17,6 @@ import { normalizeWhatsappPhone } from "../lib/whatsapp-phone";
 import {
   addLocalDays,
   configuredTimeZone,
-  defaultScheduleRule,
   localDateText,
   localTimeToUtc,
   minutesOfDay,
@@ -49,6 +48,13 @@ function getAuth(res: any) {
 
 function phoneDigits(phone: string): string {
   return phone.replace(/\D/g, "");
+}
+
+// Match phones stored in any format (local or E.164) by comparing the last 9 digits.
+// "+971501234567" and "0501234567" both end in "501234567".
+function phoneSuffixCond(col: any, phone: string): any {
+  const suffix = phoneDigits(phone).slice(-9);
+  return sql`right(regexp_replace(coalesce(${col}, ''), '[^0-9]', '', 'g'), 9) = ${suffix}`;
 }
 
 function parseCenterId(raw: unknown, expected: number): boolean {
@@ -167,19 +173,9 @@ router.get("/availability", async (req, res): Promise<void> => {
     const doctorIds = doctors.map(d => d.id);
     const schedules = await getDb().select().from(doctorSchedulesTable)
       .where(inArray(doctorSchedulesTable.doctorId, doctorIds));
-    const withSchedule = new Set(schedules.map(s => s.doctorId));
+    // Voice endpoint: only use explicit schedule entries — doctors with no
+    // configured working days must not appear as available every day.
     const effectiveSchedules: typeof schedules = [...schedules];
-    for (const doctor of doctors) {
-      if (!withSchedule.has(doctor.id)) {
-        for (let day = 0; day < 7; day++) {
-          effectiveSchedules.push({
-            ...defaultScheduleRule(doctor.id, day),
-            id: -1,
-            createdAt: new Date(),
-          } as (typeof schedules)[number]);
-        }
-      }
-    }
 
     const blocks = await getDb().select().from(doctorUnavailablePeriodsTable).where(and(
       sql`${doctorUnavailablePeriodsTable.startsAt} < ${searchEnd} AND ${doctorUnavailablePeriodsTable.endsAt} > ${requestedDayStart}`,
@@ -285,7 +281,7 @@ router.post("/patient", async (req, res): Promise<void> => {
     return;
   }
 
-  const phoneCond = sql`regexp_replace(coalesce(${patientsTable.phone}, ''), '[^0-9]', '', 'g') = ${phoneDigits(phone)}`;
+  const phoneCond = phoneSuffixCond(patientsTable.phone, phone);
   const centerCond = or(isNull(patientsTable.medicalCenterId), eq(patientsTable.medicalCenterId, auth.medicalCenterId))!;
 
   const [existing] = await getDb().select({
@@ -404,7 +400,7 @@ router.post("/book", async (req, res): Promise<void> => {
       }).from(patientsTable).where(and(
         eq(patientsTable.id, parsed.data.patient_id),
         or(isNull(patientsTable.medicalCenterId), eq(patientsTable.medicalCenterId, auth.medicalCenterId))!,
-        sql`regexp_replace(coalesce(${patientsTable.phone}, ''), '[^0-9]', '', 'g') = ${phoneDigits(phone)}`,
+        phoneSuffixCond(patientsTable.phone, phone),
       )).limit(1);
       if (!patient) throw new Error("PATIENT_IDENTITY_MISMATCH");
 

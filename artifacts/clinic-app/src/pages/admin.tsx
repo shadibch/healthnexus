@@ -523,6 +523,7 @@ export default function AdminPage() {
       body: {
         specialization?: string;
         practiceType?: "specialist" | "consultative" | null;
+        googleCalendarId?: string | null;
         schedule?: Array<{ dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes: number }>;
       };
     }) => apiFetch(`/users/${userId}/doctor-profile`, { method: "PATCH", body: JSON.stringify(body) }),
