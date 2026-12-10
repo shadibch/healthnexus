@@ -27,3 +27,4 @@ export * from "./doctor-schedules";
 export * from "./doctor-unavailable-periods";
 export * from "./whatsapp-booking-requests";
 export * from "./appointment-history";
+export * from "./doctor-waitlist";

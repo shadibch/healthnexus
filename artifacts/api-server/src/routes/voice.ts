@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto"; // eslint-disable-line @typescript-eslint/no-unused-vars
 import { Router, type IRouter } from "express";
-import { and, eq, ilike, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   appointmentsTable,
   appointmentHistoryTable,
   doctorCategoriesTable,
+  doctorWaitlistTable,
   doctorsTable,
   doctorSchedulesTable,
   doctorUnavailablePeriodsTable,
@@ -27,6 +28,7 @@ import {
 } from "../lib/scheduling";
 import { findNearestWithAvailability } from "../lib/whatsapp-time";
 import { specializationCondition, isGeneralPracticeRequest } from "../lib/specialization";
+import { resolveArabicDoctorName, containsArabic } from "../lib/arabic-name";
 import { sendEmail } from "../lib/mailer";
 import { logger } from "../lib/logger";
 
@@ -108,6 +110,10 @@ const availabilityQuery = z.object({
     .pipe(z.enum(["specialist", "consultative"]).optional()),
   doctor_id: z.coerce.number().int().positive().optional(),
   lang: z.string().max(10).optional(),
+  // Doctor name in any language (Arabic supported); resolved to English variants.
+  doctor_name: z.string().trim().max(200).optional(),
+  // Check a specific slot time (HH:MM). Returns requested_time_available + nearest_slot.
+  time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
 });
 
 async function handleAvailability(req: any, res: any): Promise<void> {
@@ -159,6 +165,24 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       } else {
         doctorFilters.push(specializationCondition(requested));
       }
+    }
+
+    // Doctor name filter — supports Arabic names (transliterated to English variants)
+    if (parsed.data.doctor_name) {
+      const rawName = parsed.data.doctor_name;
+      const nameParts = containsArabic(rawName)
+        ? resolveArabicDoctorName(rawName)
+        : rawName.trim().split(/\s+/).filter(p => p.length >= 2).map(p => p.toLowerCase());
+
+      if (nameParts.length === 0) {
+        ok(res, { date: startDate, searched_through: startDate, nearest_slot: null, doctor_not_found: true, slots: [] });
+        return;
+      }
+      const nameConds = nameParts.flatMap(v => [
+        ilike(doctorsTable.firstName, `%${v}%`),
+        ilike(doctorsTable.lastName, `%${v}%`),
+      ]);
+      doctorFilters.push(or(...nameConds)!);
     }
 
     const doctors = await getDb().select({
@@ -239,9 +263,36 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       return slots;
     });
 
+    // Compute nearest_slot and, when a specific time was requested, check it.
+    const requestedTime = parsed.data.time;
+    let nearestSlot = searchResult.available[0] ?? null;
+    let requestedTimeAvailable: boolean | undefined;
+
+    if (requestedTime) {
+      if (searchResult.date === startDate) {
+        const exactSlot = searchResult.available.find(s => s.time === requestedTime);
+        requestedTimeAvailable = !!exactSlot;
+        // nearest_slot: the requested slot if available; otherwise the next slot
+        // after the requested time (same day) or the first slot on the next day.
+        nearestSlot = exactSlot
+          ?? searchResult.available.find(s => s.time > requestedTime)
+          ?? searchResult.available[0]
+          ?? null;
+      } else {
+        // No slots at all on startDate — requested time is definitely unavailable.
+        requestedTimeAvailable = false;
+        nearestSlot = searchResult.available[0] ?? null;
+      }
+    }
+
     ok(res, {
       date: searchResult.date ?? startDate,
       searched_through: searchResult.searchedThrough,
+      nearest_slot: nearestSlot,
+      ...(requestedTime !== undefined && {
+        requested_time: requestedTime,
+        requested_time_available: requestedTimeAvailable ?? false,
+      }),
       slots: searchResult.available.slice(0, 10),
     });
   } catch (error) {
@@ -677,5 +728,156 @@ router.post("/cancel", async (req, res): Promise<void> => {
     was_at_readable: readableDateTime(result.cancelled!.scheduledAt, timeZone, lang),
   });
 });
+
+// ── POST /api/voice/reserve ───────────────────────────────────────────────────
+// Add a patient to the doctor's waitlist for a given day (max 2 per doctor/day).
+
+const reserveBody = z.object({
+  medical_center_id: z.unknown(),
+  patient_id: z.coerce.number().int().positive(),
+  phone: z.string().min(1).max(40),
+  doctor_id: z.coerce.number().int().positive(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  notes: z.string().trim().max(500).optional(),
+});
+
+router.post("/reserve", async (req, res): Promise<void> => {
+  const auth = getAuth(res);
+  if (!auth) return;
+  const parsed = reserveBody.safeParse(req.body);
+  if (!parsed.success) {
+    fail(res, 400, "INVALID_REQUEST", "patient_id, phone, doctor_id, date, and medical_center_id are required");
+    return;
+  }
+  if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
+    fail(res, 403, "TENANT_MISMATCH", "medical_center_id does not match this credential");
+    return;
+  }
+  const phone = normalizeWhatsappPhone(parsed.data.phone);
+  if (!phone) {
+    fail(res, 400, "INVALID_PHONE", "Provide an international phone number with country code");
+    return;
+  }
+
+  const [patient] = await getDb().select({ id: patientsTable.id }).from(patientsTable).where(and(
+    eq(patientsTable.id, parsed.data.patient_id),
+    or(isNull(patientsTable.medicalCenterId), eq(patientsTable.medicalCenterId, auth.medicalCenterId))!,
+    phoneSuffixCond(patientsTable.phone, phone),
+  )).limit(1);
+  if (!patient) {
+    fail(res, 403, "PATIENT_IDENTITY_MISMATCH", "Patient ID does not match the provided phone number");
+    return;
+  }
+
+  const [doctor] = await getDb().select({
+    id: doctorsTable.id,
+    firstName: doctorsTable.firstName,
+    lastName: doctorsTable.lastName,
+  }).from(doctorsTable).where(and(
+    eq(doctorsTable.id, parsed.data.doctor_id),
+    or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!,
+  )).limit(1);
+  if (!doctor) {
+    fail(res, 404, "DOCTOR_NOT_FOUND", "Doctor not found");
+    return;
+  }
+
+  const result = await getDb().transaction(async (tx) => {
+    // Serialise concurrent reserve requests for this doctor/date pair.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`waitlist:${parsed.data.doctor_id}:${parsed.data.date}`}))`);
+
+    const existing = await tx.select({
+      id: doctorWaitlistTable.id,
+      patientId: doctorWaitlistTable.patientId,
+      position: doctorWaitlistTable.position,
+    }).from(doctorWaitlistTable).where(and(
+      eq(doctorWaitlistTable.doctorId, parsed.data.doctor_id),
+      eq(doctorWaitlistTable.date, parsed.data.date),
+      eq(doctorWaitlistTable.status, "waiting"),
+    )).orderBy(asc(doctorWaitlistTable.position));
+
+    const alreadyIn = existing.find(e => e.patientId === parsed.data.patient_id);
+    if (alreadyIn) {
+      return { kind: "already_reserved" as const, position: alreadyIn.position, reserve_count: existing.length };
+    }
+    if (existing.length >= 2) {
+      return { kind: "full" as const, reserve_count: existing.length };
+    }
+
+    const position = existing.length + 1;
+    await tx.insert(doctorWaitlistTable).values({
+      doctorId: parsed.data.doctor_id,
+      patientId: parsed.data.patient_id,
+      date: parsed.data.date,
+      position,
+      status: "waiting",
+      notes: parsed.data.notes ?? null,
+    });
+    return { kind: "added" as const, position, reserve_count: position };
+  });
+
+  const docName = doctorFullName(doctor.firstName, doctor.lastName);
+  if (result.kind === "full") {
+    ok(res, { reserved: false, reason: "WAITLIST_FULL", reserve_count: result.reserve_count, doctor_name: docName });
+    return;
+  }
+  ok(res, {
+    reserved: true,
+    already_reserved: result.kind === "already_reserved",
+    position: result.position,
+    reserve_count: result.reserve_count,
+    doctor_name: docName,
+    date: parsed.data.date,
+  });
+});
+
+// ── GET /api/voice/waitlist ───────────────────────────────────────────────────
+// Check the current waitlist state for a doctor on a given day.
+
+const waitlistQuery = z.object({
+  medical_center_id: z.unknown(),
+  doctor_id: z.coerce.number().int().positive(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+async function handleWaitlist(req: any, res: any): Promise<void> {
+  const auth = getAuth(res);
+  if (!auth) return;
+  const src = req.method === "POST" ? req.body : req.query;
+  const parsed = waitlistQuery.safeParse(src);
+  if (!parsed.success) {
+    fail(res, 400, "INVALID_REQUEST", "doctor_id, date, and medical_center_id are required");
+    return;
+  }
+  if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
+    fail(res, 403, "TENANT_MISMATCH", "medical_center_id does not match this credential");
+    return;
+  }
+
+  const entries = await getDb().select({
+    id: doctorWaitlistTable.id,
+    patientId: doctorWaitlistTable.patientId,
+    position: doctorWaitlistTable.position,
+    createdAt: doctorWaitlistTable.createdAt,
+  }).from(doctorWaitlistTable).where(and(
+    eq(doctorWaitlistTable.doctorId, parsed.data.doctor_id),
+    eq(doctorWaitlistTable.date, parsed.data.date),
+    eq(doctorWaitlistTable.status, "waiting"),
+  )).orderBy(asc(doctorWaitlistTable.position));
+
+  ok(res, {
+    doctor_id: parsed.data.doctor_id,
+    date: parsed.data.date,
+    reserve_count: entries.length,
+    can_reserve: entries.length < 2,
+    entries: entries.map(e => ({
+      patient_id: e.patientId,
+      position: e.position,
+      created_at: e.createdAt.toISOString(),
+    })),
+  });
+}
+router.get("/waitlist", handleWaitlist);
+router.post("/waitlist", handleWaitlist);
 
 export default router;

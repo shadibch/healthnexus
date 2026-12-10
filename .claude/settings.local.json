@@ -10,7 +10,12 @@
       "Bash(git add *)",
       "Bash(git commit -m ' *)",
       "Bash(git push *)",
-      "Bash(npx tsc *)"
+      "Bash(npx tsc *)",
+      "Bash(pnpm install *)",
+      "Bash(pnpm --version)",
+      "Bash(pnpm --filter @workspace/db build)",
+      "Bash(pnpm --filter @workspace/api-server exec tsc --noEmit)",
+      "Bash(pnpm --filter @workspace/db exec tsc --build)"
     ]
   }
 }
