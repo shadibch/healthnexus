@@ -294,10 +294,17 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       }
     }
 
+    // true when the nearest slot is on a DIFFERENT day than the one requested
+    // (i.e. the requested date had no future slots — past-EOD or fully booked).
+    // make.com uses this to say "nothing today, next available is tomorrow at …"
+    // instead of a bare "9:00" that the patient would assume is today.
+    const noSlotsOnRequestedDate = searchResult.date !== startDate;
+
     ok(res, {
       date: searchResult.date ?? startDate,
       searched_through: searchResult.searchedThrough,
       nearest_slot: nearestSlot,
+      no_slots_on_requested_date: noSlotsOnRequestedDate,
       ...(requestedTime !== undefined && {
         requested_time: requestedTime,
         requested_time_available: requestedTimeAvailable ?? false,
