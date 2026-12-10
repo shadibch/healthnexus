@@ -101,19 +101,28 @@ function decodeSlotKey(key: string): { d: number; dt: string; t: string } | null
 
 // ── GET /api/voice/availability ───────────────────────────────────────────────
 
+// make.com (and similar automation tools) send absent optional params as empty
+// strings (""). Zod treats "" as a present value, so "" fails number coercion
+// and regex checks. emptyToUndefined converts "" / null to undefined first so
+// downstream validators see the field as simply absent.
+function emptyToUndefined(v: unknown): unknown {
+  return v === "" || v === null ? undefined : v;
+}
+
 const availabilityQuery = z.object({
   medical_center_id: z.unknown(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  specialization: z.string().max(100).optional(),
-  practice_type: z.string().optional()
-    .transform(v => v ? v.toLowerCase() : v)
-    .pipe(z.enum(["specialist", "consultative"]).optional()),
-  doctor_id: z.coerce.number().int().positive().optional(),
-  lang: z.string().max(10).optional(),
+  specialization: z.preprocess(emptyToUndefined, z.string().max(100).optional()),
+  practice_type: z.preprocess(
+    v => (v === "" || v === null) ? undefined : (typeof v === "string" ? v.toLowerCase() : v),
+    z.enum(["specialist", "consultative"]).optional(),
+  ),
+  doctor_id: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().optional()),
+  lang: z.preprocess(emptyToUndefined, z.string().max(10).optional()),
   // Doctor name in any language (Arabic supported); resolved to English variants.
-  doctor_name: z.string().trim().max(200).optional(),
+  doctor_name: z.preprocess(emptyToUndefined, z.string().trim().max(200).optional()),
   // Check a specific slot time (HH:MM). Returns requested_time_available + nearest_slot.
-  time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  time: z.preprocess(emptyToUndefined, z.string().regex(/^\d{2}:\d{2}$/).optional()),
 });
 
 async function handleAvailability(req: any, res: any): Promise<void> {
