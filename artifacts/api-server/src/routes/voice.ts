@@ -201,7 +201,19 @@ async function handleAvailability(req: any, res: any): Promise<void> {
     }).from(doctorsTable).where(and(...doctorFilters)).limit(50);
 
     if (doctors.length === 0) {
-      ok(res, { date: startDate, searched_through: searchDates[searchDates.length - 1], slots: [] });
+      // Distinguish "doctor does not exist in the system" from "no slots available".
+      // doctor_not_found is true only when the caller explicitly named a doctor
+      // (by name or ID) and that doctor was not found — not when a specialization
+      // filter simply has no matching doctors.
+      const doctorNotFound = !!(parsed.data.doctor_name || parsed.data.doctor_id);
+      ok(res, {
+        date: startDate,
+        searched_through: searchDates[searchDates.length - 1],
+        nearest_slot: null,
+        no_slots_on_requested_date: false,
+        doctor_not_found: doctorNotFound,
+        slots: [],
+      });
       return;
     }
 
@@ -870,6 +882,11 @@ async function handleWaitlist(req: any, res: any): Promise<void> {
     return;
   }
 
+  const [doctor] = await getDb().select({
+    firstName: doctorsTable.firstName,
+    lastName: doctorsTable.lastName,
+  }).from(doctorsTable).where(eq(doctorsTable.id, parsed.data.doctor_id)).limit(1);
+
   const entries = await getDb().select({
     id: doctorWaitlistTable.id,
     patientId: doctorWaitlistTable.patientId,
@@ -883,6 +900,7 @@ async function handleWaitlist(req: any, res: any): Promise<void> {
 
   ok(res, {
     doctor_id: parsed.data.doctor_id,
+    doctor_name: doctor ? doctorFullName(doctor.firstName, doctor.lastName) : null,
     date: parsed.data.date,
     reserve_count: entries.length,
     can_reserve: entries.length < 2,

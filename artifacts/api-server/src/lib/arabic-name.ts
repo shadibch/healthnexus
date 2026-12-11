@@ -76,6 +76,32 @@ const NAME_DICT: Record<string, string[]> = {
   "يحيى":       ["yahya"],
   "عيسى":       ["isa", "eisa"],
   "موسى":       ["mousa", "musa"],
+  "فادي":       ["fadi", "fady"],
+  "هادي":       ["hadi", "hady"],
+  "راضي":       ["radi", "rady"],
+  "غالي":       ["ghali"],
+  "نادي":       ["nadi"],
+  "علاء":       ["alaa"],
+  "بهاء":       ["baha"],
+  "ضياء":       ["diaa", "zia"],
+  "منير":       ["munir", "monir"],
+  "سمير":       ["samir"],
+  "زهير":       ["zuhair", "zohair"],
+  "بشير":       ["bashir"],
+  "نضال":       ["nidal"],
+  "جهاد":       ["jihad"],
+  "رائد":       ["raed", "rayed"],
+  "دياب":       ["diab"],
+  "شادي":       ["shadi"],
+  "ماهر":       ["maher"],
+  "ناصر":       ["nasser", "nasir"],
+  "عاصم":       ["asim", "aasim"],
+  "جاسم":       ["jasim"],
+  "مازن":       ["mazen", "mazin"],
+  "هيثم":       ["haitham", "haytham"],
+  "نزار":       ["nizar"],
+  "أنيس":       ["anis"],
+  "قيس":        ["qais", "kais"],
   "لؤي":        ["louay", "luay"],
   "نور":        ["nour", "nur"],
   "نورة":       ["noura"],
@@ -163,12 +189,26 @@ function resolveWord(word: string): string[] {
   const variants: string[] = [];
   if (latin.length >= 2) variants.push(latin);
 
+  // ي (ya, U+064A) at the END of a name is almost always romanized as "i" in
+  // English (Fadi, Sami, Rami, Hadi…) even though the char map emits "y".
+  // Emit both endings so either spelling matches.
+  const lastArabic = word[word.length - 1];
+  if (lastArabic === "ي" && latin.endsWith("y")) {
+    variants.push(latin.slice(0, -1) + "i");
+  }
+
   // Words beginning with ع (ayn, U+0639) lose the character but Western
   // spellings insert an O/A/U prefix.  Emit all three to maximise matches.
   if (word[0] === "ع") {
     const rest = transliterate(word.slice(1));
     if (rest.length >= 2) {
       variants.push("o" + rest, "a" + rest, "u" + rest);
+      // Also apply the ي-ending rule to the prefixed variants
+      if (lastArabic === "ي" && rest.endsWith("y")) {
+        variants.push("o" + rest.slice(0, -1) + "i");
+        variants.push("a" + rest.slice(0, -1) + "i");
+        variants.push("u" + rest.slice(0, -1) + "i");
+      }
     }
   }
 
