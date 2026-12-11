@@ -101,6 +101,13 @@ function decodeSlotKey(key: string): { d: number; dt: string; t: string } | null
 
 // ── GET /api/voice/availability ───────────────────────────────────────────────
 
+// Name particles that appear in compound names but should not be treated as
+// significant name parts when filtering doctors (e.g. "AL" in "Fadi AL Sioufi").
+const LATIN_NAME_PARTICLES = new Set([
+  "al", "el", "abu", "bin", "bint", "ibn", "bou",
+  "van", "von", "de", "di", "du", "le", "la",
+]);
+
 // make.com (and similar automation tools) send absent optional params as empty
 // strings (""). Zod treats "" as a present value, so "" fails number coercion
 // and regex checks. emptyToUndefined converts "" / null to undefined first so
@@ -179,19 +186,36 @@ async function handleAvailability(req: any, res: any): Promise<void> {
     // Doctor name filter — supports Arabic names (transliterated to English variants)
     if (parsed.data.doctor_name) {
       const rawName = parsed.data.doctor_name;
-      const nameParts = containsArabic(rawName)
-        ? resolveArabicDoctorName(rawName)
-        : rawName.trim().split(/\s+/).filter(p => p.length >= 2).map(p => p.toLowerCase());
-
-      if (nameParts.length === 0) {
-        ok(res, { date: startDate, searched_through: startDate, nearest_slot: null, doctor_not_found: true, slots: [] });
-        return;
+      if (containsArabic(rawName)) {
+        // Arabic: resolve to all possible English spellings and OR them together.
+        const nameParts = resolveArabicDoctorName(rawName);
+        if (nameParts.length === 0) {
+          ok(res, { date: startDate, searched_through: startDate, nearest_slot: null, doctor_not_found: true, slots: [] });
+          return;
+        }
+        const nameConds = nameParts.flatMap(v => [
+          ilike(doctorsTable.firstName, `%${v}%`),
+          ilike(doctorsTable.lastName, `%${v}%`),
+        ]);
+        doctorFilters.push(or(...nameConds)!);
+      } else {
+        // Latin: strip particles (al/el/bin/van/…) then AND each significant part.
+        // AND ensures "Fadi AL Sioufi" only matches a doctor whose name contains
+        // BOTH "fadi" AND "sioufi", preventing particle "al" from matching everyone.
+        const parts = rawName.trim().split(/[\s-]+/)
+          .map(p => p.toLowerCase())
+          .filter(p => p.length >= 3 && !LATIN_NAME_PARTICLES.has(p));
+        if (parts.length === 0) {
+          ok(res, { date: startDate, searched_through: startDate, nearest_slot: null, doctor_not_found: true, slots: [] });
+          return;
+        }
+        for (const p of parts) {
+          doctorFilters.push(or(
+            ilike(doctorsTable.firstName, `%${p}%`),
+            ilike(doctorsTable.lastName, `%${p}%`),
+          )!);
+        }
       }
-      const nameConds = nameParts.flatMap(v => [
-        ilike(doctorsTable.firstName, `%${v}%`),
-        ilike(doctorsTable.lastName, `%${v}%`),
-      ]);
-      doctorFilters.push(or(...nameConds)!);
     }
 
     const doctors = await getDb().select({
