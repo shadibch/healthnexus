@@ -107,6 +107,15 @@ export function specializationCondition(requested: string, categoryMatch?: SQL):
       ilike(doctorsTable.specialization, "%family medicine%"),
       sql`${doctorsTable.specialization} ~* ${"\\mgp\\M"}`,
     )!;
+  } else if (wanted === "ent" || wanted === "ear nose throat") {
+    // Word-boundary regex catches "ENT", "ENT Specialist", "ENT Doctor", etc.
+    // without accidentally matching "Gastroenterologist" (where "ent" sits inside a word).
+    // %(ent)% and %otolaryngol% keep covering the formal medical spellings.
+    textMatch = or(
+      ilike(doctorsTable.specialization, "%(ent)%"),
+      ilike(doctorsTable.specialization, "%otolaryngol%"),
+      sql`${doctorsTable.specialization} ~* ${"\\mENT\\M"}`,
+    )!;
   } else if (SPEC_ALIAS_PATTERNS[wanted]) {
     const clauses = SPEC_ALIAS_PATTERNS[wanted].map(p => ilike(doctorsTable.specialization, p));
     textMatch = clauses.length === 1 ? clauses[0] : or(...clauses)!;
@@ -125,6 +134,9 @@ export function specializationMatches(
   const spec = (specialization ?? "").toLowerCase();
   const wanted = requested.trim().toLowerCase();
   if (GP_ALIASES.has(wanted)) return isGeneralPractice(specialization);
+  if (wanted === "ent" || wanted === "ear nose throat") {
+    return /\bent\b/i.test(spec) || spec.includes("otolaryngol") || spec.includes("(ent)");
+  }
   if (SPEC_ALIAS_PATTERNS[wanted]) {
     // Strip ILIKE wildcards and test as substrings
     return SPEC_ALIAS_PATTERNS[wanted].some(p => spec.includes(p.replace(/%/g, "").toLowerCase()));

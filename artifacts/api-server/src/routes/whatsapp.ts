@@ -682,11 +682,32 @@ router.get("/doctors", async (req, res): Promise<void> => {
     fail(res, 400, "INVALID_REQUEST", "Invalid doctor search filters");
     return;
   }
-  const filters = [eq(doctorsTable.isAvailable, true), or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!];
+  const filters: any[] = [eq(doctorsTable.isAvailable, true), or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!];
   if (query.data.category_id) filters.push(eq(doctorsTable.categoryId, query.data.category_id));
   if (query.data.doctor_id) filters.push(eq(doctorsTable.id, query.data.doctor_id));
 
-  let doctors = await getDb().select({
+  // Build specialization filter at the DB level using alias patterns so that
+  // partial matches like "Pediatrician" match "Pediatrics", "Orthopedic Surgeon"
+  // matches "Orthopedics", etc.  The old in-memory includes() check failed for
+  // any stored value that didn't share the exact suffix (e.g. "pediatrics" ≠ "pediatrician").
+  const specializationParam = query.data.specialization;
+  if (specializationParam) {
+    if (isGeneralPracticeRequest(specializationParam)) {
+      const gpCats = await getDb()
+        .select({ id: doctorCategoriesTable.id })
+        .from(doctorCategoriesTable)
+        .where(or(ilike(doctorCategoriesTable.name, "%general%"), ilike(doctorCategoriesTable.name, "%family%")));
+      const gpIds = gpCats.map(c => c.id);
+      const catMatch = gpIds.length > 1
+        ? inArray(doctorsTable.categoryId, gpIds)
+        : gpIds.length === 1 ? eq(doctorsTable.categoryId, gpIds[0]) : undefined;
+      filters.push(specializationCondition(specializationParam, catMatch));
+    } else {
+      filters.push(specializationCondition(specializationParam));
+    }
+  }
+
+  const doctors = await getDb().select({
     id: doctorsTable.id,
     firstName: doctorsTable.firstName,
     lastName: doctorsTable.lastName,
@@ -694,21 +715,6 @@ router.get("/doctors", async (req, res): Promise<void> => {
     categoryId: doctorsTable.categoryId,
   }).from(doctorsTable).where(and(...filters)).limit(200);
 
-  const specialization = query.data.specialization?.toLowerCase();
-  if (specialization) {
-    if (["gp", "general practice", "general_practice", "general practitioner"].includes(specialization)) {
-      const categories = await getDb().select({ id: doctorCategoriesTable.id, name: doctorCategoriesTable.name })
-        .from(doctorCategoriesTable)
-        .where(or(ilike(doctorCategoriesTable.name, "%general%practice%"), ilike(doctorCategoriesTable.name, "%general%practitioner%")));
-      const categoryIds = new Set(categories.map((category) => category.id));
-      doctors = doctors.filter((doctor) =>
-        /general\s*(practice|practitioner)|\bgp\b/i.test(doctor.specialization)
-        || (doctor.categoryId != null && categoryIds.has(doctor.categoryId)),
-      );
-    } else {
-      doctors = doctors.filter((doctor) => doctor.specialization.toLowerCase().includes(specialization));
-    }
-  }
   ok(res, { doctors: doctors.map((doctor) => ({
     id: doctor.id,
     first_name: doctor.firstName,
