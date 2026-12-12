@@ -28,7 +28,9 @@ if (!basePath) {
 
 export default defineConfig({
   base: basePath,
-  envPrefix: ["VITE_", "VAPI_"],
+  define: {
+    "import.meta.env.VAPI_PUBLIC_KEY": JSON.stringify(process.env.VAPI_PUBLIC_KEY ?? ""),
+  },
   plugins: [
     react(),
     tailwindcss({ optimize: false }),
