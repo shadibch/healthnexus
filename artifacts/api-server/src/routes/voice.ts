@@ -99,7 +99,7 @@ function decodeSlotKey(key: string): { d: number; dt: string; t: string } | null
   }
 }
 
-// ── GET /api/voice/availability ───────────────────────────────────────────────
+// ── GET /apicla/voice/availability ───────────────────────────────────────────────
 
 // Name particles that appear in compound names but should not be treated as
 // significant name parts when filtering doctors (e.g. "AL" in "Fadi AL Sioufi").

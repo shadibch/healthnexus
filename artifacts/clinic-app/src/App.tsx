@@ -38,6 +38,7 @@ import FeedbackPage from "@/pages/feedback";
 import MyTasksPage from "@/pages/my-tasks";
 import NotFound from "@/pages/not-found";
 import { Stethoscope, Loader2, LogIn, UserPlus, Eye, EyeOff, MailCheck } from "lucide-react";
+import VapiCallButton from "@/components/VapiCallButton";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
@@ -199,6 +200,12 @@ function SignInPage() {
                 ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />{t("signingIn")}</>
                 : <><LogIn className="w-4 h-4 mr-2" />{t("signIn")}</>}
             </Button>
+            <div className="flex items-center gap-3">
+              <div className="flex-1 border-t border-border" />
+              <span className="text-xs text-muted-foreground">or</span>
+              <div className="flex-1 border-t border-border" />
+            </div>
+            <VapiCallButton className="w-full" />
             <p className="text-center">
               <a
                 href={`${basePath}/forgot-password`}

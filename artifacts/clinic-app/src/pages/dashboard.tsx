@@ -27,6 +27,7 @@ import {
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import TriageMessageChat from "@/components/TriageMessageChat";
+import VapiCallButton from "@/components/VapiCallButton";
 
 interface DashboardStats {
   totalPatients: number;
@@ -106,13 +107,16 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className={cn(isRTL && "text-right")}>
-        <h1 className="text-2xl font-bold text-foreground">{t("dashboard")}</h1>
-        <p className="text-muted-foreground text-sm mt-0.5">
-          {new Date().toLocaleDateString(isRTL ? "ar-AE" : "en-AE", {
-            weekday: "long", year: "numeric", month: "long", day: "numeric",
-          })}
-        </p>
+      <div className={cn("flex items-start justify-between", isRTL && "flex-row-reverse")}>
+        <div className={cn(isRTL && "text-right")}>
+          <h1 className="text-2xl font-bold text-foreground">{t("dashboard")}</h1>
+          <p className="text-muted-foreground text-sm mt-0.5">
+            {new Date().toLocaleDateString(isRTL ? "ar-AE" : "en-AE", {
+              weekday: "long", year: "numeric", month: "long", day: "numeric",
+            })}
+          </p>
+        </div>
+        <VapiCallButton />
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
