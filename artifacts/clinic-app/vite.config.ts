@@ -29,7 +29,7 @@ if (!basePath) {
 export default defineConfig({
   base: basePath,
   define: {
-    "import.meta.env.VAPI_PUBLIC_KEY": JSON.stringify(process.env.VAPI_PUBLIC_KEY ?? ""),
+    __VAPI_PUBLIC_KEY__: JSON.stringify(process.env.VAPI_PUBLIC_KEY ?? ""),
   },
   plugins: [
     react(),

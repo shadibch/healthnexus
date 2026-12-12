@@ -12,7 +12,7 @@ export default function VapiCallButton({ className }: { className?: string }) {
   const vapiRef = useRef<Vapi | null>(null);
 
   useEffect(() => {
-    const publicKey = import.meta.env.VAPI_PUBLIC_KEY as string | undefined;
+    const publicKey = __VAPI_PUBLIC_KEY__;
     if (!publicKey) return;
 
     const vapi = new Vapi(publicKey);
@@ -40,7 +40,7 @@ export default function VapiCallButton({ className }: { className?: string }) {
     }
   }
 
-  const noKey = !import.meta.env.VAPI_PUBLIC_KEY;
+  const noKey = !__VAPI_PUBLIC_KEY__;
 
   return (
     <Button
