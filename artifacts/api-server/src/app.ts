@@ -58,6 +58,11 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, ts: new Date().toISOString() });
 });
 
+// Public client config — exposes only safe, public-facing keys.
+app.get("/api/client-config", (_req, res) => {
+  res.json({ vapiPublicKey: process.env.VAPI_PUBLIC_KEY ?? "" });
+});
+
 app.use("/api", attachSessionUser);
 app.use("/api/whatsapp", whatsappIntegrationAuth);
 app.use("/api/voice", whatsappIntegrationAuth);

@@ -9,21 +9,28 @@ type CallState = "idle" | "connecting" | "active" | "ending";
 
 export default function VapiCallButton({ className }: { className?: string }) {
   const [callState, setCallState] = useState<CallState>("idle");
+  const [ready, setReady] = useState(false);
   const vapiRef = useRef<Vapi | null>(null);
 
   useEffect(() => {
-    const publicKey = __VAPI_PUBLIC_KEY__;
-    if (!publicKey) return;
+    fetch("/api/client-config")
+      .then((r) => r.json())
+      .then(({ vapiPublicKey }: { vapiPublicKey: string }) => {
+        if (!vapiPublicKey) return;
 
-    const vapi = new Vapi(publicKey);
-    vapiRef.current = vapi;
+        const vapi = new Vapi(vapiPublicKey);
+        vapiRef.current = vapi;
 
-    vapi.on("call-start", () => setCallState("active"));
-    vapi.on("call-end", () => setCallState("idle"));
-    vapi.on("error", () => setCallState("idle"));
+        vapi.on("call-start", () => setCallState("active"));
+        vapi.on("call-end", () => setCallState("idle"));
+        vapi.on("error", () => setCallState("idle"));
+
+        setReady(true);
+      })
+      .catch(() => {});
 
     return () => {
-      vapi.stop();
+      vapiRef.current?.stop();
     };
   }, []);
 
@@ -40,16 +47,13 @@ export default function VapiCallButton({ className }: { className?: string }) {
     }
   }
 
-  const noKey = !__VAPI_PUBLIC_KEY__;
-
   return (
     <Button
       type="button"
       variant={callState === "active" ? "destructive" : "outline"}
       onClick={handleClick}
-      disabled={callState === "connecting" || callState === "ending" || noKey}
+      disabled={!ready || callState === "connecting" || callState === "ending"}
       className={`gap-2 ${className ?? ""}`}
-      title={noKey ? "VAPI_PUBLIC_KEY not configured" : undefined}
     >
       {callState === "connecting" ? (
         <>

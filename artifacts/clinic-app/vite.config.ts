@@ -28,9 +28,6 @@ if (!basePath) {
 
 export default defineConfig({
   base: basePath,
-  define: {
-    __VAPI_PUBLIC_KEY__: JSON.stringify(process.env.VAPI_PUBLIC_KEY ?? ""),
-  },
   plugins: [
     react(),
     tailwindcss({ optimize: false }),
