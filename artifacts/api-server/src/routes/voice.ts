@@ -108,6 +108,33 @@ const LATIN_NAME_PARTICLES = new Set([
   "van", "von", "de", "di", "du", "le", "la",
 ]);
 
+// Levenshtein distance — used for fuzzy Latin name matching.
+function levenshtein(a: string, b: string): number {
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) =>
+    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  );
+  for (let i = 1; i <= m; i++)
+    for (let j = 1; j <= n; j++)
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1]
+        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+  return dp[m][n];
+}
+
+// Returns true when every search part fuzzy-matches at least one word in the
+// doctor's full name.  Allows up to 2 edits for longer words (e.g. Sarah/Sara,
+// Mansouri/Mansury, Ahmad/Ahmed) and 1 edit for 4–5-char words.
+function fuzzyNameMatch(firstName: string, lastName: string | null, parts: string[]): boolean {
+  const docWords = `${firstName} ${lastName ?? ""}`.toLowerCase().trim().split(/\s+/);
+  return parts.every(part => {
+    const maxDist = part.length >= 6 ? 2 : part.length >= 4 ? 1 : 0;
+    return docWords.some(w =>
+      w.includes(part) || part.includes(w) || levenshtein(part, w) <= maxDist,
+    );
+  });
+}
+
 // make.com (and similar automation tools) send absent optional params as empty
 // strings (""). Zod treats "" as a present value, so "" fails number coercion
 // and regex checks. emptyToUndefined converts "" / null to undefined first so
@@ -183,11 +210,15 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       }
     }
 
-    // Doctor name filter — supports Arabic names (transliterated to English variants)
+    // ── Doctor name filter ────────────────────────────────────────────────────
+    // baseFilters holds everything except the name condition so the fuzzy
+    // fallback can re-run with only the non-name constraints.
+    const baseFilters = [...doctorFilters];
+    let latinSearchParts: string[] = []; // kept for the fuzzy in-JS pass
+
     if (parsed.data.doctor_name) {
       const rawName = parsed.data.doctor_name;
       if (containsArabic(rawName)) {
-        // Arabic: resolve to all possible English spellings and OR them together.
         const nameParts = resolveArabicDoctorName(rawName);
         if (nameParts.length === 0) {
           ok(res, { date: startDate, searched_through: startDate, nearest_slot: null, doctor_not_found: true, slots: [] });
@@ -199,16 +230,15 @@ async function handleAvailability(req: any, res: any): Promise<void> {
         ]);
         doctorFilters.push(or(...nameConds)!);
       } else {
-        // Latin: strip particles (al/el/bin/van/…) then AND each significant part.
-        // AND ensures "Fadi AL Sioufi" only matches a doctor whose name contains
-        // BOTH "fadi" AND "sioufi", preventing particle "al" from matching everyone.
+        // Latin: strip particles then AND each significant part.
         const parts = rawName.trim().split(/[\s-]+/)
           .map(p => p.toLowerCase())
-          .filter(p => p.length >= 3 && !LATIN_NAME_PARTICLES.has(p));
+          .filter(p => p.length >= 2 && !LATIN_NAME_PARTICLES.has(p));
         if (parts.length === 0) {
           ok(res, { date: startDate, searched_through: startDate, nearest_slot: null, doctor_not_found: true, slots: [] });
           return;
         }
+        latinSearchParts = parts;
         for (const p of parts) {
           doctorFilters.push(or(
             ilike(doctorsTable.firstName, `%${p}%`),
@@ -218,11 +248,23 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       }
     }
 
-    const doctors = await getDb().select({
+    let doctors = await getDb().select({
       id: doctorsTable.id,
       firstName: doctorsTable.firstName,
       lastName: doctorsTable.lastName,
     }).from(doctorsTable).where(and(...doctorFilters)).limit(50);
+
+    // Fuzzy fallback: exact ilike found nothing and a Latin name was provided →
+    // fetch the full doctor list (base filters only) and filter in JS with
+    // Levenshtein so variants like "Sarah"/"Sara" or "Mansouri"/"Mansury" match.
+    if (doctors.length === 0 && latinSearchParts.length > 0) {
+      const all = await getDb().select({
+        id: doctorsTable.id,
+        firstName: doctorsTable.firstName,
+        lastName: doctorsTable.lastName,
+      }).from(doctorsTable).where(and(...baseFilters)).limit(200);
+      doctors = all.filter(d => fuzzyNameMatch(d.firstName, d.lastName, latinSearchParts));
+    }
 
     if (doctors.length === 0) {
       // Distinguish "doctor does not exist in the system" from "no slots available".
@@ -937,5 +979,399 @@ async function handleWaitlist(req: any, res: any): Promise<void> {
 }
 router.get("/waitlist", handleWaitlist);
 router.post("/waitlist", handleWaitlist);
+
+// ── GET /api/voice/my-appointments ───────────────────────────────────────────
+// Phone-only appointment lookup — no patient_id required.
+// Used as the first step of a cancel or reschedule flow.
+
+const myAppointmentsQuery = z.object({
+  medical_center_id: z.unknown(),
+  phone: z.coerce.string().min(1).max(40),
+  lang: z.preprocess(emptyToUndefined, z.string().max(10).optional()),
+});
+
+async function handleMyAppointments(req: any, res: any): Promise<void> {
+  const auth = getAuth(res);
+  if (!auth) return;
+  const src = req.method === "POST" ? req.body : req.query;
+  const parsed = myAppointmentsQuery.safeParse(src);
+  if (!parsed.success) {
+    fail(res, 400, "INVALID_REQUEST", "phone and medical_center_id are required");
+    return;
+  }
+  if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
+    fail(res, 403, "TENANT_MISMATCH", "medical_center_id does not match this credential");
+    return;
+  }
+  const phone = normalizeWhatsappPhone(parsed.data.phone);
+  if (!phone) {
+    fail(res, 400, "INVALID_PHONE", "Provide an international phone number with country code");
+    return;
+  }
+
+  const [patient] = await getDb()
+    .select({ id: patientsTable.id })
+    .from(patientsTable)
+    .where(and(
+      phoneSuffixCond(patientsTable.phone, phone),
+      or(isNull(patientsTable.medicalCenterId), eq(patientsTable.medicalCenterId, auth.medicalCenterId))!,
+    ))
+    .limit(1);
+
+  if (!patient) {
+    ok(res, { patient_found: false, appointments: [] });
+    return;
+  }
+
+  let timeZone = "Asia/Dubai";
+  try { timeZone = await configuredTimeZone(getDb()); } catch { /* use default */ }
+  const lang = parsed.data.lang?.trim() || "en";
+
+  const rows = await getDb()
+    .select({
+      id: appointmentsTable.id,
+      scheduledAt: appointmentsTable.scheduledAt,
+      status: appointmentsTable.status,
+      type: appointmentsTable.type,
+      doctorFirstName: doctorsTable.firstName,
+      doctorLastName: doctorsTable.lastName,
+    })
+    .from(appointmentsTable)
+    .leftJoin(doctorsTable, eq(appointmentsTable.doctorId, doctorsTable.id))
+    .where(and(
+      eq(appointmentsTable.patientId, patient.id),
+      sql`${appointmentsTable.scheduledAt} >= now()`,
+      notInArray(appointmentsTable.status, ["cancelled", "no_show", "completed"]),
+    ))
+    .orderBy(appointmentsTable.scheduledAt)
+    .limit(10);
+
+  ok(res, {
+    patient_found: true,
+    patient_id: patient.id,
+    appointments: rows.map(row => ({
+      appointment_id: row.id,
+      status: row.status,
+      type: row.type,
+      scheduled_at: row.scheduledAt.toISOString(),
+      scheduled_at_readable: readableDateTime(row.scheduledAt, timeZone, lang),
+      doctor_name: row.doctorFirstName
+        ? doctorFullName(row.doctorFirstName, row.doctorLastName)
+        : null,
+    })),
+  });
+}
+router.get("/my-appointments", handleMyAppointments);
+router.post("/my-appointments", handleMyAppointments);
+
+// ── POST /api/voice/cancel-by-phone ──────────────────────────────────────────
+// Cancel by phone + appointment_id — no patient_id required.
+// Pass confirmed=false (default) to get a confirmation prompt back;
+// pass confirmed=true to execute the cancellation.
+
+const cancelByPhoneBody = z.object({
+  medical_center_id: z.unknown(),
+  phone: z.string().min(1).max(40),
+  appointment_id: z.coerce.number().int().positive(),
+  confirmed: z.boolean().default(false),
+  lang: z.preprocess(emptyToUndefined, z.string().max(10).optional()),
+});
+
+router.post("/cancel-by-phone", async (req, res): Promise<void> => {
+  const auth = getAuth(res);
+  if (!auth) return;
+  const parsed = cancelByPhoneBody.safeParse(req.body);
+  if (!parsed.success) {
+    fail(res, 400, "INVALID_REQUEST", "phone, appointment_id, and medical_center_id are required");
+    return;
+  }
+  if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
+    fail(res, 403, "TENANT_MISMATCH", "medical_center_id does not match this credential");
+    return;
+  }
+  const phone = normalizeWhatsappPhone(parsed.data.phone);
+  if (!phone) {
+    fail(res, 400, "INVALID_PHONE", "Provide an international phone number with country code");
+    return;
+  }
+
+  const [patient] = await getDb()
+    .select({ id: patientsTable.id })
+    .from(patientsTable)
+    .where(and(
+      phoneSuffixCond(patientsTable.phone, phone),
+      or(isNull(patientsTable.medicalCenterId), eq(patientsTable.medicalCenterId, auth.medicalCenterId))!,
+    ))
+    .limit(1);
+
+  if (!patient) {
+    fail(res, 404, "PATIENT_NOT_FOUND", "No patient found for this phone number");
+    return;
+  }
+
+  let timeZone = "Asia/Dubai";
+  try { timeZone = await configuredTimeZone(getDb()); } catch { /* use default */ }
+  const lang = parsed.data.lang?.trim() || "en";
+
+  const [row] = await getDb()
+    .select({
+      id: appointmentsTable.id,
+      doctorId: appointmentsTable.doctorId,
+      scheduledAt: appointmentsTable.scheduledAt,
+      status: appointmentsTable.status,
+      doctorFirstName: doctorsTable.firstName,
+      doctorLastName: doctorsTable.lastName,
+    })
+    .from(appointmentsTable)
+    .leftJoin(doctorsTable, eq(appointmentsTable.doctorId, doctorsTable.id))
+    .where(and(
+      eq(appointmentsTable.id, parsed.data.appointment_id),
+      eq(appointmentsTable.patientId, patient.id),
+    ))
+    .limit(1);
+
+  if (!row) {
+    fail(res, 404, "NOT_FOUND", "Appointment not found for this patient");
+    return;
+  }
+  if (row.scheduledAt <= new Date()) {
+    fail(res, 409, "IN_PAST", "This appointment is in the past");
+    return;
+  }
+  if (row.status === "cancelled") {
+    fail(res, 409, "ALREADY_CANCELLED", "This appointment is already cancelled");
+    return;
+  }
+  if (!["scheduled", "confirmed"].includes(row.status)) {
+    fail(res, 409, "CANNOT_CANCEL", "This appointment cannot be cancelled");
+    return;
+  }
+
+  const docName = row.doctorFirstName
+    ? doctorFullName(row.doctorFirstName, row.doctorLastName)
+    : `Doctor #${row.doctorId}`;
+  const readableAt = readableDateTime(row.scheduledAt, timeZone, lang);
+
+  if (!parsed.data.confirmed) {
+    ok(res, {
+      needs_confirmation: true,
+      appointment_id: row.id,
+      doctor_name: docName,
+      scheduled_at: row.scheduledAt.toISOString(),
+      scheduled_at_readable: readableAt,
+      confirm_prompt: `Cancel appointment with ${docName} on ${readableAt}?`,
+    });
+    return;
+  }
+
+  await getDb().transaction(async (tx) => {
+    await tx.update(appointmentsTable)
+      .set({ status: "cancelled" })
+      .where(eq(appointmentsTable.id, row.id));
+    await tx.insert(appointmentHistoryTable).values({
+      appointmentId: row.id,
+      action: "cancelled",
+      source: "whatsapp",
+      previousDoctorId: row.doctorId,
+      previousScheduledAt: row.scheduledAt,
+      actorId: auth.id,
+    });
+  });
+
+  ok(res, {
+    cancelled: true,
+    appointment_id: row.id,
+    doctor_name: docName,
+    was_at: row.scheduledAt.toISOString(),
+    was_at_readable: readableAt,
+  });
+});
+
+// ── POST /api/voice/reschedule ────────────────────────────────────────────────
+// Atomic cancel-old + book-new by phone — no patient_id required.
+// Pass confirmed=false (default) to get a confirmation prompt back;
+// pass confirmed=true to execute.
+
+const rescheduleBody = z.object({
+  medical_center_id: z.unknown(),
+  phone: z.string().min(1).max(40),
+  appointment_id: z.coerce.number().int().positive(),
+  new_slot_key: z.string().min(1),
+  confirmed: z.boolean().default(false),
+  lang: z.preprocess(emptyToUndefined, z.string().max(10).optional()),
+});
+
+router.post("/reschedule", async (req, res): Promise<void> => {
+  const auth = getAuth(res);
+  if (!auth) return;
+  const parsed = rescheduleBody.safeParse(req.body);
+  if (!parsed.success) {
+    fail(res, 400, "INVALID_REQUEST", "phone, appointment_id, new_slot_key, and medical_center_id are required");
+    return;
+  }
+  if (!parseCenterId(parsed.data.medical_center_id, auth.medicalCenterId)) {
+    fail(res, 403, "TENANT_MISMATCH", "medical_center_id does not match this credential");
+    return;
+  }
+  const phone = normalizeWhatsappPhone(parsed.data.phone);
+  if (!phone) {
+    fail(res, 400, "INVALID_PHONE", "Provide an international phone number with country code");
+    return;
+  }
+
+  const newSlot = decodeSlotKey(parsed.data.new_slot_key);
+  if (!newSlot) {
+    fail(res, 400, "INVALID_SLOT_KEY", "new_slot_key is invalid; call check_availability to get a fresh one");
+    return;
+  }
+
+  let timeZone = "Asia/Dubai";
+  try { timeZone = await configuredTimeZone(getDb()); } catch { /* use default */ }
+
+  const newScheduledAt = localTimeToUtc(newSlot.dt, newSlot.t, timeZone);
+  if (!newScheduledAt || newScheduledAt <= new Date()) {
+    fail(res, 400, "SLOT_IN_PAST", "The new slot is in the past — call check_availability for a fresh list");
+    return;
+  }
+
+  const lang = parsed.data.lang?.trim() || "en";
+
+  const [patient] = await getDb()
+    .select({ id: patientsTable.id })
+    .from(patientsTable)
+    .where(and(
+      phoneSuffixCond(patientsTable.phone, phone),
+      or(isNull(patientsTable.medicalCenterId), eq(patientsTable.medicalCenterId, auth.medicalCenterId))!,
+    ))
+    .limit(1);
+
+  if (!patient) {
+    fail(res, 404, "PATIENT_NOT_FOUND", "No patient found for this phone number");
+    return;
+  }
+
+  const [oldRow] = await getDb()
+    .select({
+      id: appointmentsTable.id,
+      doctorId: appointmentsTable.doctorId,
+      scheduledAt: appointmentsTable.scheduledAt,
+      status: appointmentsTable.status,
+      type: appointmentsTable.type,
+      doctorFirstName: doctorsTable.firstName,
+      doctorLastName: doctorsTable.lastName,
+    })
+    .from(appointmentsTable)
+    .leftJoin(doctorsTable, eq(appointmentsTable.doctorId, doctorsTable.id))
+    .where(and(
+      eq(appointmentsTable.id, parsed.data.appointment_id),
+      eq(appointmentsTable.patientId, patient.id),
+    ))
+    .limit(1);
+
+  if (!oldRow) {
+    fail(res, 404, "NOT_FOUND", "Appointment not found for this patient");
+    return;
+  }
+  if (oldRow.scheduledAt <= new Date()) {
+    fail(res, 409, "IN_PAST", "This appointment is in the past and cannot be rescheduled");
+    return;
+  }
+  if (!["scheduled", "confirmed"].includes(oldRow.status)) {
+    fail(res, 409, "CANNOT_RESCHEDULE", "This appointment cannot be rescheduled");
+    return;
+  }
+
+  const [newDoc] = await getDb()
+    .select({ firstName: doctorsTable.firstName, lastName: doctorsTable.lastName })
+    .from(doctorsTable)
+    .where(eq(doctorsTable.id, newSlot.d))
+    .limit(1);
+
+  const oldDocName = oldRow.doctorFirstName
+    ? doctorFullName(oldRow.doctorFirstName, oldRow.doctorLastName)
+    : `Doctor #${oldRow.doctorId}`;
+  const newDocName = newDoc
+    ? doctorFullName(newDoc.firstName, newDoc.lastName)
+    : `Doctor #${newSlot.d}`;
+  const oldReadable = readableDateTime(oldRow.scheduledAt, timeZone, lang);
+  const newReadable = readableDateTime(newScheduledAt, timeZone, lang);
+
+  if (!parsed.data.confirmed) {
+    ok(res, {
+      needs_confirmation: true,
+      appointment_id: oldRow.id,
+      old_doctor_name: oldDocName,
+      old_scheduled_at: oldRow.scheduledAt.toISOString(),
+      old_scheduled_at_readable: oldReadable,
+      new_doctor_name: newDocName,
+      new_scheduled_at: newScheduledAt.toISOString(),
+      new_scheduled_at_readable: newReadable,
+      confirm_prompt: `Reschedule from ${oldDocName} on ${oldReadable} to ${newDocName} on ${newReadable}?`,
+    });
+    return;
+  }
+
+  try {
+    const result = await getDb().transaction(async (tx) => {
+      await tx.update(appointmentsTable)
+        .set({ status: "cancelled" })
+        .where(eq(appointmentsTable.id, oldRow.id));
+      await tx.insert(appointmentHistoryTable).values({
+        appointmentId: oldRow.id,
+        action: "cancelled",
+        source: "whatsapp",
+        previousDoctorId: oldRow.doctorId,
+        previousScheduledAt: oldRow.scheduledAt,
+        actorId: auth.id,
+      });
+
+      const slotInfo = await validateAndLockSlot(tx, { doctorId: newSlot.d, start: newScheduledAt });
+
+      const [newAppt] = await tx.insert(appointmentsTable).values({
+        patientId: patient.id,
+        doctorId: newSlot.d,
+        scheduledAt: newScheduledAt,
+        durationMinutes: slotInfo.durationMinutes,
+        source: "whatsapp",
+        type: oldRow.type,
+        status: "scheduled",
+        queueNumber: null,
+      }).returning();
+      await tx.insert(appointmentHistoryTable).values({
+        appointmentId: newAppt.id,
+        action: "booked",
+        source: "whatsapp",
+        nextDoctorId: newSlot.d,
+        nextScheduledAt: newScheduledAt,
+        actorId: auth.id,
+      });
+
+      return { newAppt };
+    });
+
+    ok(res, {
+      rescheduled: true,
+      old_appointment_id: oldRow.id,
+      new_appointment_id: result.newAppt.id,
+      old_doctor_name: oldDocName,
+      new_doctor_name: newDocName,
+      old_at: oldRow.scheduledAt.toISOString(),
+      old_at_readable: oldReadable,
+      new_at: newScheduledAt.toISOString(),
+      new_at_readable: newReadable,
+    });
+  } catch (error) {
+    if (error instanceof SchedulingError && error.code === "SLOT_TAKEN") {
+      fail(res, 409, "SLOT_TAKEN", "That slot was just taken — call check_availability for the next available slot");
+      return;
+    }
+    if (error instanceof SchedulingError) {
+      fail(res, 400, error.code, error.message);
+      return;
+    }
+    logger.error({ err: error }, "Voice reschedule failed");
+    fail(res, 500, "RESCHEDULE_FAILED", "Could not complete the reschedule — please try again");
+  }
+});
 
 export default router;
