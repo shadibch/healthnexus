@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { runStartupSeed } from "./seed";
+import { runTenantMigrations } from "./lib/tenant-migrations";
 import { startBackupScheduler } from "./lib/backup";
 import { startReminderScheduler } from "./lib/reminder-scheduler";
 
@@ -25,6 +26,12 @@ app.listen(port, async (err) => {
   }
 
   logger.info({ port }, "Server listening");
+
+  try {
+    await runTenantMigrations();
+  } catch (migErr) {
+    logger.error({ err: migErr }, "Tenant migrations failed — server continues");
+  }
 
   try {
     await runStartupSeed();
