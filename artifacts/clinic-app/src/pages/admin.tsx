@@ -55,6 +55,8 @@ interface DoctorScheduleEntry {
 
 interface DoctorProfile {
   id: number;
+  firstName?: string;
+  lastName?: string;
   specialization: string;
   practiceType: string | null;
   firstNameAr?: string | null;
@@ -435,6 +437,8 @@ export default function AdminPage() {
 
   // ── Edit doctor profile state ──────────────────────────────────────────────
   const [editTarget, setEditTarget] = useState<StaffUser | null>(null);
+  const [editFirstName, setEditFirstName] = useState("");
+  const [editLastName, setEditLastName] = useState("");
   const [editSpec, setEditSpec] = useState("");
   const [editSpecOpen, setEditSpecOpen] = useState(false);
   const [editPracticeType, setEditPracticeType] = useState<"specialist" | "consultative" | "">("");
@@ -531,6 +535,8 @@ export default function AdminPage() {
     mutationFn: ({ userId, body }: {
       userId: number;
       body: {
+        firstName?: string;
+        lastName?: string;
         specialization?: string;
         practiceType?: "specialist" | "consultative" | null;
         googleCalendarId?: string | null;
@@ -549,6 +555,8 @@ export default function AdminPage() {
 
   const openEditDoctor = (s: StaffUser) => {
     setEditTarget(s);
+    setEditFirstName(s.doctorProfile?.firstName ?? "");
+    setEditLastName(s.doctorProfile?.lastName ?? "");
     setEditSpec(s.doctorProfile?.specialization ?? "");
     setEditSpecOpen(false);
     setEditPracticeType((s.doctorProfile?.practiceType as "specialist" | "consultative" | "") ?? "");
@@ -1202,6 +1210,28 @@ export default function AdminPage() {
           </DialogHeader>
 
           <div className="space-y-4 py-2">
+            {/* English Names */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label>First Name (English)</Label>
+                <Input
+                  placeholder="e.g. Ahmad"
+                  value={editFirstName}
+                  onChange={e => setEditFirstName(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <Label>Last Name (English)</Label>
+                <Input
+                  placeholder="e.g. Mansouri"
+                  value={editLastName}
+                  onChange={e => setEditLastName(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+            </div>
+
             {/* Specialization */}
             <div>
               <Label>Specialization</Label>
@@ -1368,6 +1398,8 @@ export default function AdminPage() {
               onClick={() => editTarget && editDoctorMutation.mutate({
                 userId: editTarget.id,
                 body: {
+                  firstName: editFirstName.trim() || undefined,
+                  lastName: editLastName.trim() || undefined,
                   specialization: editSpec || undefined,
                   practiceType: editPracticeType || null,
                   googleCalendarId: editGoogleCalendarId.trim() || null,

@@ -457,15 +457,19 @@ router.get("/users/staff", requireAuth, async (req, res): Promise<void> => {
 
   // Enrich doctor staff members with their profile + schedule.
   const doctorUserIds = staff.filter(u => (u.roles ?? []).includes("doctor") || u.role === "doctor").map(u => u.id);
-  let doctorProfiles: Array<{ userId: number | null; id: number; specialization: string; practiceType: string | null }> = [];
+  let doctorProfiles: Array<{ userId: number | null; id: number; firstName: string; lastName: string; specialization: string; practiceType: string | null; firstNameAr: string | null; lastNameAr: string | null }> = [];
   let schedules: Array<{ doctorId: number; dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes: number }> = [];
 
   if (doctorUserIds.length > 0) {
     doctorProfiles = await getDb().select({
       id: doctorsTable.id,
       userId: doctorsTable.userId,
+      firstName: doctorsTable.firstName,
+      lastName: doctorsTable.lastName,
       specialization: doctorsTable.specialization,
       practiceType: doctorsTable.practiceType,
+      firstNameAr: doctorsTable.firstNameAr,
+      lastNameAr: doctorsTable.lastNameAr,
     }).from(doctorsTable).where(inArray(doctorsTable.userId, doctorUserIds));
 
     const doctorIds = doctorProfiles.map(d => d.id);
@@ -493,8 +497,12 @@ router.get("/users/staff", requireAuth, async (req, res): Promise<void> => {
       ...u,
       doctorProfile: profile ? {
         id: profile.id,
+        firstName: profile.firstName,
+        lastName: profile.lastName,
         specialization: profile.specialization,
         practiceType: profile.practiceType,
+        firstNameAr: profile.firstNameAr,
+        lastNameAr: profile.lastNameAr,
         schedule: (schedulesByDoctorId.get(profile.id) ?? []).sort((a, b) => a.dayOfWeek - b.dayOfWeek),
       } : undefined,
     };
@@ -505,6 +513,8 @@ router.get("/users/staff", requireAuth, async (req, res): Promise<void> => {
 
 // ── PATCH /users/:id/doctor-profile ──────────────────────────────────────────
 const UpdateDoctorProfileBody = z.object({
+  firstName: z.string().trim().min(1).max(100).optional(),
+  lastName: z.string().trim().min(1).max(100).optional(),
   specialization: z.string().min(1).optional(),
   practiceType: z.enum(["specialist", "consultative"]).nullable().optional(),
   googleCalendarId: z.string().max(300).nullable().optional(),
@@ -540,9 +550,11 @@ router.patch("/users/:id/doctor-profile", requireAuth, async (req, res): Promise
     return;
   }
 
-  const { specialization, practiceType, googleCalendarId, schedule, firstNameAr, lastNameAr } = parsed.data;
+  const { firstName, lastName, specialization, practiceType, googleCalendarId, schedule, firstNameAr, lastNameAr } = parsed.data;
 
   const updates: Record<string, unknown> = {};
+  if (firstName !== undefined) updates.firstName = firstName.trim();
+  if (lastName !== undefined) updates.lastName = lastName.trim();
   if (specialization !== undefined) updates.specialization = specialization;
   if (practiceType !== undefined) updates.practiceType = practiceType;
   if (googleCalendarId !== undefined) updates.googleCalendarId = googleCalendarId;
