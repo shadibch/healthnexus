@@ -240,6 +240,8 @@ const CreateStaffBody = z.object({
   specialization: z.string().optional(),
   practiceType: z.enum(["specialist", "consultative"]).optional(),
   schedule: z.array(ScheduleEntrySchema).max(14).optional(),
+  firstNameAr: z.string().trim().max(100).optional(),
+  lastNameAr: z.string().trim().max(100).optional(),
 });
 
 router.post("/users/create-staff", requireAuth, async (req, res): Promise<void> => {
@@ -255,7 +257,7 @@ router.post("/users/create-staff", requireAuth, async (req, res): Promise<void> 
     return;
   }
 
-  const { name, email, role, tempPassword, specialization, practiceType, schedule } = parsed.data;
+  const { name, email, role, tempPassword, specialization, practiceType, schedule, firstNameAr, lastNameAr } = parsed.data;
   const nameParts = name.trim().split(/\s+/);
   const firstName = nameParts[0] ?? name;
   const lastName = nameParts.slice(1).join(" ") || "-";
@@ -295,6 +297,8 @@ router.post("/users/create-staff", requireAuth, async (req, res): Promise<void> 
         userId: dbUser.id,
         firstName,
         lastName,
+        firstNameAr: firstNameAr?.trim() || null,
+        lastNameAr: lastNameAr?.trim() || null,
         specialization: specialization?.trim() || "General Practitioner",
         practiceType: practiceType ?? null,
         email: email.toLowerCase(),
@@ -505,6 +509,8 @@ const UpdateDoctorProfileBody = z.object({
   practiceType: z.enum(["specialist", "consultative"]).nullable().optional(),
   googleCalendarId: z.string().max(300).nullable().optional(),
   schedule: z.array(ScheduleEntrySchema).max(14).optional(),
+  firstNameAr: z.string().trim().max(100).nullable().optional(),
+  lastNameAr: z.string().trim().max(100).nullable().optional(),
 });
 
 router.patch("/users/:id/doctor-profile", requireAuth, async (req, res): Promise<void> => {
@@ -534,12 +540,14 @@ router.patch("/users/:id/doctor-profile", requireAuth, async (req, res): Promise
     return;
   }
 
-  const { specialization, practiceType, googleCalendarId, schedule } = parsed.data;
+  const { specialization, practiceType, googleCalendarId, schedule, firstNameAr, lastNameAr } = parsed.data;
 
   const updates: Record<string, unknown> = {};
   if (specialization !== undefined) updates.specialization = specialization;
   if (practiceType !== undefined) updates.practiceType = practiceType;
   if (googleCalendarId !== undefined) updates.googleCalendarId = googleCalendarId;
+  if (firstNameAr !== undefined) updates.firstNameAr = firstNameAr?.trim() || null;
+  if (lastNameAr !== undefined) updates.lastNameAr = lastNameAr?.trim() || null;
 
   if (Object.keys(updates).length > 0) {
     await getDb().update(doctorsTable).set(updates as any).where(eq(doctorsTable.id, doctor.id));

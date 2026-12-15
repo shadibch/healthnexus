@@ -7,6 +7,8 @@ export const doctorsTable = pgTable("doctors", {
   userId: integer("user_id"),
   firstName: text("first_name").notNull(),
   lastName: text("last_name").notNull(),
+  firstNameAr: text("first_name_ar"),
+  lastNameAr: text("last_name_ar"),
   specialization: text("specialization").notNull(),
   /** specialist | consultative. Null until an admin marks the doctor. */
   practiceType: text("practice_type"),

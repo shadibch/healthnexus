@@ -16,7 +16,9 @@
       "Bash(pnpm --filter @workspace/db build)",
       "Bash(pnpm --filter @workspace/api-server exec tsc --noEmit)",
       "Bash(pnpm --filter @workspace/db exec tsc --build)",
-      "Bash(pnpm --filter @workspace/api-server exec tsc -p tsconfig.json --noEmit)"
+      "Bash(pnpm --filter @workspace/api-server exec tsc -p tsconfig.json --noEmit)",
+      "Bash(node\\\\|trace-deprecation\")",
+      "Bash(grep -v \"DeprecationWarning\\\\|Use `node\\\\|trace-deprecation\")"
     ]
   }
 }

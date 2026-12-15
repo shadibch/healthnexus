@@ -57,6 +57,8 @@ interface DoctorProfile {
   id: number;
   specialization: string;
   practiceType: string | null;
+  firstNameAr?: string | null;
+  lastNameAr?: string | null;
   schedule: DoctorScheduleEntry[];
 }
 
@@ -428,6 +430,8 @@ export default function AdminPage() {
   const [createPracticeType, setCreatePracticeType] = useState<"specialist" | "consultative" | "">("");
   const [createScheduleDays, setCreateScheduleDays] = useState<Record<number, DaySchedule>>({});
   const [createPassword, setCreatePassword] = useState("");
+  const [createFirstNameAr, setCreateFirstNameAr] = useState("");
+  const [createLastNameAr, setCreateLastNameAr] = useState("");
 
   // ── Edit doctor profile state ──────────────────────────────────────────────
   const [editTarget, setEditTarget] = useState<StaffUser | null>(null);
@@ -436,6 +440,8 @@ export default function AdminPage() {
   const [editPracticeType, setEditPracticeType] = useState<"specialist" | "consultative" | "">("");
   const [editScheduleDays, setEditScheduleDays] = useState<Record<number, DaySchedule>>({});
   const [editGoogleCalendarId, setEditGoogleCalendarId] = useState("");
+  const [editFirstNameAr, setEditFirstNameAr] = useState("");
+  const [editLastNameAr, setEditLastNameAr] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [copied, setCopied] = useState(false);
   const [resetTarget, setResetTarget] = useState<StaffUser | null>(null);
@@ -458,6 +464,8 @@ export default function AdminPage() {
       specialization?: string;
       practiceType?: string;
       schedule?: Array<{ dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes: number }>;
+      firstNameAr?: string;
+      lastNameAr?: string;
     }) =>
       apiFetch("/users/create-staff", { method: "POST", body: JSON.stringify(body) }),
     onSuccess: (_data, vars) => {
@@ -470,6 +478,8 @@ export default function AdminPage() {
       setCreatePracticeType("");
       setCreateScheduleDays({});
       setCreatePassword("");
+      setCreateFirstNameAr("");
+      setCreateLastNameAr("");
       toast({
         title: "Account created",
         description: `${vars.email} can now sign in with the temporary password you set. They'll be asked to change it on first login.`,
@@ -525,6 +535,8 @@ export default function AdminPage() {
         practiceType?: "specialist" | "consultative" | null;
         googleCalendarId?: string | null;
         schedule?: Array<{ dayOfWeek: number; startTime: string; endTime: string; slotDurationMinutes: number }>;
+        firstNameAr?: string | null;
+        lastNameAr?: string | null;
       };
     }) => apiFetch(`/users/${userId}/doctor-profile`, { method: "PATCH", body: JSON.stringify(body) }),
     onSuccess: () => {
@@ -550,6 +562,8 @@ export default function AdminPage() {
     }
     setEditScheduleDays(days);
     setEditGoogleCalendarId((s.doctorProfile as any)?.googleCalendarId ?? "");
+    setEditFirstNameAr(s.doctorProfile?.firstNameAr ?? "");
+    setEditLastNameAr(s.doctorProfile?.lastNameAr ?? "");
   };
 
   const allStaff = data?.staff ?? [];
@@ -679,6 +693,33 @@ export default function AdminPage() {
           )}
 
           {createRole === "doctor" && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="createFirstNameAr">First Name (Arabic)</Label>
+                <Input
+                  id="createFirstNameAr"
+                  placeholder="e.g. أحمد"
+                  dir="rtl"
+                  value={createFirstNameAr}
+                  onChange={e => setCreateFirstNameAr(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <Label htmlFor="createLastNameAr">Last Name (Arabic)</Label>
+                <Input
+                  id="createLastNameAr"
+                  placeholder="e.g. المنصوري"
+                  dir="rtl"
+                  value={createLastNameAr}
+                  onChange={e => setCreateLastNameAr(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+            </div>
+          )}
+
+          {createRole === "doctor" && (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-primary" />
@@ -801,6 +842,8 @@ export default function AdminPage() {
                     slotDurationMinutes: s.slotDurationMinutes,
                   }))
                 : undefined,
+              firstNameAr: createFirstNameAr.trim() || undefined,
+              lastNameAr: createLastNameAr.trim() || undefined,
             })}
             disabled={!createName || !createEmail || createPassword.length < 8 || createStaffMutation.isPending}
           >
@@ -1213,6 +1256,30 @@ export default function AdminPage() {
               </Select>
             </div>
 
+            {/* Arabic Names */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label>First Name (Arabic)</Label>
+                <Input
+                  placeholder="e.g. أحمد"
+                  dir="rtl"
+                  value={editFirstNameAr}
+                  onChange={e => setEditFirstNameAr(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <Label>Last Name (Arabic)</Label>
+                <Input
+                  placeholder="e.g. المنصوري"
+                  dir="rtl"
+                  value={editLastNameAr}
+                  onChange={e => setEditLastNameAr(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+            </div>
+
             {/* Google Calendar */}
             <div className="space-y-1.5">
               <Label className="text-sm font-medium">Google Calendar ID</Label>
@@ -1310,6 +1377,8 @@ export default function AdminPage() {
                     endTime: s.endTime,
                     slotDurationMinutes: s.slotDurationMinutes,
                   })),
+                  firstNameAr: editFirstNameAr.trim() || null,
+                  lastNameAr: editLastNameAr.trim() || null,
                 },
               })}
               disabled={editDoctorMutation.isPending}

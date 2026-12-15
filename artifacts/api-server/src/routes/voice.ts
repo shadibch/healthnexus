@@ -63,7 +63,14 @@ function parseCenterId(raw: unknown, expected: number): boolean {
   return r.success && r.data === expected;
 }
 
-function doctorFullName(firstName: string, lastName: string | null): string {
+function doctorFullName(
+  firstName: string, lastName: string | null,
+  firstNameAr?: string | null, lastNameAr?: string | null,
+  lang?: string
+): string {
+  if (lang?.startsWith("ar") && (firstNameAr || lastNameAr)) {
+    return `د. ${(firstNameAr ?? firstName)} ${(lastNameAr ?? lastName ?? "")}`.trim();
+  }
   const full = `${firstName} ${lastName ?? ""}`.trim();
   return /^dr\.?\s*/i.test(firstName) ? full : `Dr. ${full}`;
 }
@@ -224,10 +231,14 @@ async function handleAvailability(req: any, res: any): Promise<void> {
           ok(res, { date: startDate, searched_through: startDate, nearest_slot: null, doctor_not_found: true, slots: [] });
           return;
         }
-        const nameConds = nameParts.flatMap(v => [
-          ilike(doctorsTable.firstName, `%${v}%`),
-          ilike(doctorsTable.lastName, `%${v}%`),
-        ]);
+        const nameConds = [
+          ...nameParts.flatMap(v => [
+            ilike(doctorsTable.firstName, `%${v}%`),
+            ilike(doctorsTable.lastName, `%${v}%`),
+          ]),
+          ilike(doctorsTable.firstNameAr, `%${rawName}%`),
+          ilike(doctorsTable.lastNameAr, `%${rawName}%`),
+        ];
         doctorFilters.push(or(...nameConds)!);
       } else {
         // Latin: strip particles then AND each significant part.
@@ -252,6 +263,8 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       id: doctorsTable.id,
       firstName: doctorsTable.firstName,
       lastName: doctorsTable.lastName,
+      firstNameAr: doctorsTable.firstNameAr,
+      lastNameAr: doctorsTable.lastNameAr,
     }).from(doctorsTable).where(and(...doctorFilters)).limit(50);
 
     // Fuzzy fallback: exact ilike found nothing and a Latin name was provided →
@@ -262,6 +275,8 @@ async function handleAvailability(req: any, res: any): Promise<void> {
         id: doctorsTable.id,
         firstName: doctorsTable.firstName,
         lastName: doctorsTable.lastName,
+        firstNameAr: doctorsTable.firstNameAr,
+        lastNameAr: doctorsTable.lastNameAr,
       }).from(doctorsTable).where(and(...baseFilters)).limit(200);
       doctors = all.filter(d => fuzzyNameMatch(d.firstName, d.lastName, latinSearchParts));
     }
@@ -342,7 +357,7 @@ async function handleAvailability(req: any, res: any): Promise<void> {
             weekday: weekdayFmt.format(start),
             time: localTime,
             doctor_id: doctor.id,
-            doctor_name: doctorFullName(doctor.firstName, doctor.lastName),
+            doctor_name: doctorFullName(doctor.firstName, doctor.lastName, doctor.firstNameAr, doctor.lastNameAr, lang),
           });
         }
       }
@@ -559,9 +574,11 @@ router.post("/book", async (req, res): Promise<void> => {
       const [doctor] = await tx.select({
         firstName: doctorsTable.firstName,
         lastName: doctorsTable.lastName,
+        firstNameAr: doctorsTable.firstNameAr,
+        lastNameAr: doctorsTable.lastNameAr,
       }).from(doctorsTable).where(eq(doctorsTable.id, slot.d)).limit(1);
       const docName = doctor
-        ? doctorFullName(doctor.firstName, doctor.lastName)
+        ? doctorFullName(doctor.firstName, doctor.lastName, doctor.firstNameAr, doctor.lastNameAr, lang)
         : `Doctor #${slot.d}`;
 
       // Queue number only matters for same-day appointments
@@ -703,6 +720,8 @@ async function handleAppointments(req: any, res: any): Promise<void> {
     doctorId: appointmentsTable.doctorId,
     doctorFirstName: doctorsTable.firstName,
     doctorLastName: doctorsTable.lastName,
+    doctorFirstNameAr: doctorsTable.firstNameAr,
+    doctorLastNameAr: doctorsTable.lastNameAr,
   }).from(appointmentsTable)
     .leftJoin(doctorsTable, eq(appointmentsTable.doctorId, doctorsTable.id))
     .where(and(
@@ -721,7 +740,7 @@ async function handleAppointments(req: any, res: any): Promise<void> {
       scheduled_at: row.scheduledAt.toISOString(),
       scheduled_at_readable: readableDateTime(row.scheduledAt, timeZone, lang),
       doctor_name: row.doctorFirstName
-        ? doctorFullName(row.doctorFirstName, row.doctorLastName)
+        ? doctorFullName(row.doctorFirstName, row.doctorLastName, row.doctorFirstNameAr, row.doctorLastNameAr, lang)
         : null,
     })),
   });
@@ -867,6 +886,8 @@ router.post("/reserve", async (req, res): Promise<void> => {
     id: doctorsTable.id,
     firstName: doctorsTable.firstName,
     lastName: doctorsTable.lastName,
+    firstNameAr: doctorsTable.firstNameAr,
+    lastNameAr: doctorsTable.lastNameAr,
   }).from(doctorsTable).where(and(
     eq(doctorsTable.id, parsed.data.doctor_id),
     or(isNull(doctorsTable.medicalCenterId), eq(doctorsTable.medicalCenterId, auth.medicalCenterId))!,
@@ -910,7 +931,7 @@ router.post("/reserve", async (req, res): Promise<void> => {
     return { kind: "added" as const, position, reserve_count: position };
   });
 
-  const docName = doctorFullName(doctor.firstName, doctor.lastName);
+  const docName = doctorFullName(doctor.firstName, doctor.lastName, doctor.firstNameAr, doctor.lastNameAr);
   if (result.kind === "full") {
     ok(res, { reserved: false, reason: "WAITLIST_FULL", reserve_count: result.reserve_count, doctor_name: docName });
     return;
@@ -951,6 +972,8 @@ async function handleWaitlist(req: any, res: any): Promise<void> {
   const [doctor] = await getDb().select({
     firstName: doctorsTable.firstName,
     lastName: doctorsTable.lastName,
+    firstNameAr: doctorsTable.firstNameAr,
+    lastNameAr: doctorsTable.lastNameAr,
   }).from(doctorsTable).where(eq(doctorsTable.id, parsed.data.doctor_id)).limit(1);
 
   const entries = await getDb().select({
@@ -966,7 +989,7 @@ async function handleWaitlist(req: any, res: any): Promise<void> {
 
   ok(res, {
     doctor_id: parsed.data.doctor_id,
-    doctor_name: doctor ? doctorFullName(doctor.firstName, doctor.lastName) : null,
+    doctor_name: doctor ? doctorFullName(doctor.firstName, doctor.lastName, doctor.firstNameAr, doctor.lastNameAr) : null,
     date: parsed.data.date,
     reserve_count: entries.length,
     can_reserve: entries.length < 2,
@@ -1035,6 +1058,8 @@ async function handleMyAppointments(req: any, res: any): Promise<void> {
       type: appointmentsTable.type,
       doctorFirstName: doctorsTable.firstName,
       doctorLastName: doctorsTable.lastName,
+      doctorFirstNameAr: doctorsTable.firstNameAr,
+      doctorLastNameAr: doctorsTable.lastNameAr,
     })
     .from(appointmentsTable)
     .leftJoin(doctorsTable, eq(appointmentsTable.doctorId, doctorsTable.id))
@@ -1056,7 +1081,7 @@ async function handleMyAppointments(req: any, res: any): Promise<void> {
       scheduled_at: row.scheduledAt.toISOString(),
       scheduled_at_readable: readableDateTime(row.scheduledAt, timeZone, lang),
       doctor_name: row.doctorFirstName
-        ? doctorFullName(row.doctorFirstName, row.doctorLastName)
+        ? doctorFullName(row.doctorFirstName, row.doctorLastName, row.doctorFirstNameAr, row.doctorLastNameAr, lang)
         : null,
     })),
   });
@@ -1121,6 +1146,8 @@ router.post("/cancel-by-phone", async (req, res): Promise<void> => {
       status: appointmentsTable.status,
       doctorFirstName: doctorsTable.firstName,
       doctorLastName: doctorsTable.lastName,
+      doctorFirstNameAr: doctorsTable.firstNameAr,
+      doctorLastNameAr: doctorsTable.lastNameAr,
     })
     .from(appointmentsTable)
     .leftJoin(doctorsTable, eq(appointmentsTable.doctorId, doctorsTable.id))
@@ -1148,7 +1175,7 @@ router.post("/cancel-by-phone", async (req, res): Promise<void> => {
   }
 
   const docName = row.doctorFirstName
-    ? doctorFullName(row.doctorFirstName, row.doctorLastName)
+    ? doctorFullName(row.doctorFirstName, row.doctorLastName, row.doctorFirstNameAr, row.doctorLastNameAr, lang)
     : `Doctor #${row.doctorId}`;
   const readableAt = readableDateTime(row.scheduledAt, timeZone, lang);
 
@@ -1259,6 +1286,8 @@ router.post("/reschedule", async (req, res): Promise<void> => {
       type: appointmentsTable.type,
       doctorFirstName: doctorsTable.firstName,
       doctorLastName: doctorsTable.lastName,
+      doctorFirstNameAr: doctorsTable.firstNameAr,
+      doctorLastNameAr: doctorsTable.lastNameAr,
     })
     .from(appointmentsTable)
     .leftJoin(doctorsTable, eq(appointmentsTable.doctorId, doctorsTable.id))
@@ -1282,16 +1311,16 @@ router.post("/reschedule", async (req, res): Promise<void> => {
   }
 
   const [newDoc] = await getDb()
-    .select({ firstName: doctorsTable.firstName, lastName: doctorsTable.lastName })
+    .select({ firstName: doctorsTable.firstName, lastName: doctorsTable.lastName, firstNameAr: doctorsTable.firstNameAr, lastNameAr: doctorsTable.lastNameAr })
     .from(doctorsTable)
     .where(eq(doctorsTable.id, newSlot.d))
     .limit(1);
 
   const oldDocName = oldRow.doctorFirstName
-    ? doctorFullName(oldRow.doctorFirstName, oldRow.doctorLastName)
+    ? doctorFullName(oldRow.doctorFirstName, oldRow.doctorLastName, oldRow.doctorFirstNameAr, oldRow.doctorLastNameAr, lang)
     : `Doctor #${oldRow.doctorId}`;
   const newDocName = newDoc
-    ? doctorFullName(newDoc.firstName, newDoc.lastName)
+    ? doctorFullName(newDoc.firstName, newDoc.lastName, newDoc.firstNameAr, newDoc.lastNameAr, lang)
     : `Doctor #${newSlot.d}`;
   const oldReadable = readableDateTime(oldRow.scheduledAt, timeZone, lang);
   const newReadable = readableDateTime(newScheduledAt, timeZone, lang);
