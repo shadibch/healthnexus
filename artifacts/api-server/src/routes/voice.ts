@@ -106,7 +106,66 @@ function decodeSlotKey(key: string): { d: number; dt: string; t: string } | null
   }
 }
 
-// ── GET /apicla/voice/availability ───────────────────────────────────────────────
+// ── Localisation helpers ──────────────────────────────────────────────────────
+
+const SPECIALIZATION_AR: Record<string, string> = {
+  "General Practitioner":                            "طبيب عام",
+  "Family Medicine Physician":                       "طبيب طب الأسرة",
+  "Internal Medicine Physician":                     "طبيب الباطنية",
+  "Pediatrician":                                    "طبيب أطفال",
+  "Geriatrician":                                    "طبيب كبار السن",
+  "Allergist / Immunologist":                        "أخصائي الحساسية والمناعة",
+  "Cardiologist":                                    "أخصائي القلب",
+  "Dermatologist":                                   "أخصائي الجلدية",
+  "Endocrinologist":                                 "أخصائي الغدد الصماء",
+  "Gastroenterologist":                              "أخصائي الجهاز الهضمي",
+  "Hematologist":                                    "أخصائي أمراض الدم",
+  "Infectious Disease Specialist":                   "أخصائي الأمراض المعدية",
+  "Nephrologist":                                    "أخصائي الكلى",
+  "Neurologist":                                     "أخصائي الأعصاب",
+  "Obstetrician / Gynecologist (OB/GYN)":            "أخصائي أمراض النساء والولادة",
+  "Oncologist":                                      "أخصائي الأورام",
+  "Ophthalmologist":                                 "أخصائي العيون",
+  "Otolaryngologist (ENT)":                          "أخصائي الأنف والأذن والحنجرة",
+  "Pulmonologist":                                   "أخصائي الرئة",
+  "Rheumatologist":                                  "أخصائي الروماتيزم",
+  "Urologist":                                       "أخصائي المسالك البولية",
+  "General Surgeon":                                 "جراح عام",
+  "Cardiothoracic / Cardiovascular Surgeon":         "جراح القلب والصدر",
+  "Neurosurgeon":                                    "جراح الأعصاب",
+  "Orthopedic Surgeon":                              "جراح العظام",
+  "Plastic / Reconstructive Surgeon":                "جراح التجميل والترميم",
+  "Vascular Surgeon":                                "جراح الأوعية الدموية",
+  "Psychiatrist":                                    "طبيب نفسي",
+  "Physical Medicine & Rehabilitation Physician":    "طبيب الطب الطبيعي وإعادة التأهيل",
+  "Pain Management Specialist":                      "أخصائي علاج الألم",
+  "Sports Medicine Physician":                       "طبيب الطب الرياضي",
+  "Anesthesiologist":                                "طبيب التخدير",
+  "Critical Care / Intensivist":                     "أخصائي العناية المركزة",
+  "Emergency Medicine Physician":                    "طبيب الطوارئ",
+  "Medical Geneticist":                              "أخصائي الوراثة الطبية",
+  "Pathologist":                                     "أخصائي علم الأمراض",
+  "Radiologist":                                     "أخصائي الأشعة",
+  "Occupational & Preventive Medicine Physician":    "طبيب الطب الوقائي والمهني",
+  "Specialist":                                      "أخصائي",
+  "Senior Specialist":                               "أخصائي أول",
+  "Consultant":                                      "استشاري",
+};
+
+function localizeSpecialization(spec: string, lang: string): string {
+  if (!lang.startsWith("ar")) return spec;
+  return SPECIALIZATION_AR[spec] ?? spec;
+}
+
+function localizePracticeType(type: string | null, lang: string): string | null {
+  if (!type) return null;
+  if (!lang.startsWith("ar")) return type;
+  if (type === "specialist") return "أخصائي";
+  if (type === "consultative") return "استشاري";
+  return type;
+}
+
+// ── GET /api/voice/availability ───────────────────────────────────────────────
 
 // Name particles that appear in compound names but should not be treated as
 // significant name parts when filtering doctors (e.g. "AL" in "Fadi AL Sioufi").
@@ -265,6 +324,8 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       lastName: doctorsTable.lastName,
       firstNameAr: doctorsTable.firstNameAr,
       lastNameAr: doctorsTable.lastNameAr,
+      specialization: doctorsTable.specialization,
+      practiceType: doctorsTable.practiceType,
     }).from(doctorsTable).where(and(...doctorFilters)).limit(50);
 
     // Fuzzy fallback: exact ilike found nothing and a Latin name was provided →
@@ -277,6 +338,8 @@ async function handleAvailability(req: any, res: any): Promise<void> {
         lastName: doctorsTable.lastName,
         firstNameAr: doctorsTable.firstNameAr,
         lastNameAr: doctorsTable.lastNameAr,
+        specialization: doctorsTable.specialization,
+        practiceType: doctorsTable.practiceType,
       }).from(doctorsTable).where(and(...baseFilters)).limit(200);
       doctors = all.filter(d => fuzzyNameMatch(d.firstName, d.lastName, latinSearchParts));
     }
@@ -331,6 +394,7 @@ async function handleAvailability(req: any, res: any): Promise<void> {
       const slots: Array<{
         slot_key: string; date: string; weekday: string; time: string;
         doctor_id: number; doctor_name: string;
+        doctor_specialty: string; practice_type: string | null;
       }> = [];
       for (const rule of effectiveSchedules) {
         if (rule.dayOfWeek !== dayOfWeek
@@ -358,6 +422,8 @@ async function handleAvailability(req: any, res: any): Promise<void> {
             time: localTime,
             doctor_id: doctor.id,
             doctor_name: doctorFullName(doctor.firstName, doctor.lastName, doctor.firstNameAr, doctor.lastNameAr, lang),
+            doctor_specialty: localizeSpecialization(doctor.specialization, lang),
+            practice_type: localizePracticeType(doctor.practiceType, lang),
           });
         }
       }
