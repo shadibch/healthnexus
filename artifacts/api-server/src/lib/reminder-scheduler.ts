@@ -1,4 +1,3 @@
-import cron from "node-cron";
 import { db, pool } from "@workspace/db";
 import {
   appointmentReminderConfigsTable,
@@ -18,6 +17,7 @@ import { logger } from "./logger";
 import { sendEmail as sendEmailShared } from "./email-provider";
 import { getDb } from "./tenant";
 import { tenantSchemaName } from "./tenant-schema";
+import { reminderIntervalMinutes, reminderWindowMinutes } from "./reminder-timing";
 
 // ── Template rendering ────────────────────────────────────────────────────────
 
@@ -131,7 +131,9 @@ async function processClinic(
   if (configs.length === 0) return;
 
   // For each config find appointments whose reminder trigger time has arrived
-  // trigger_time = scheduledAt - offset; we check the 10-min window [now-10m, now]
+  // trigger_time = scheduledAt - offset; we check the window [now - window, now],
+  // where the window is twice the run interval (see reminder-timing.ts)
+  const windowMinutes = reminderWindowMinutes(reminderIntervalMinutes());
   for (const config of configs) {
     try {
       const intervalExpr =
@@ -165,7 +167,7 @@ async function processClinic(
           AND a.scheduled_at > NOW()
           AND d.medical_center_id = ${medicalCenterId}
           AND (a.scheduled_at - ${intervalExpr})
-                BETWEEN NOW() - INTERVAL '10 minutes' AND NOW()
+                BETWEEN NOW() - (interval '1 minute' * ${windowMinutes}) AND NOW()
           AND NOT EXISTS (
             SELECT 1 FROM appointment_reminder_logs l
             WHERE l.appointment_id = a.id
@@ -267,18 +269,25 @@ export async function runReminderTick(): Promise<void> {
 // ── Start scheduler ───────────────────────────────────────────────────────────
 
 export function startReminderScheduler(): void {
-  // Run immediately on boot, then every 5 minutes
+  const intervalMinutes = reminderIntervalMinutes();
+
+  // Run immediately on boot, then every REMINDER_INTERVAL_MINUTES (default 15).
+  // Each run makes a few database queries per clinic, so a longer interval
+  // keeps usage low on query-metered databases such as Prisma Postgres.
   runReminderTick().catch((err) =>
     logger.error({ err }, "Initial reminder tick failed"),
   );
 
-  cron.schedule("*/5 * * * *", async () => {
+  setInterval(async () => {
     try {
       await runReminderTick();
     } catch (err) {
       logger.error({ err }, "Reminder scheduler tick failed");
     }
-  });
+  }, intervalMinutes * 60_000).unref();
 
-  logger.info("Appointment reminder scheduler started (every 5 minutes)");
+  logger.info(
+    { intervalMinutes, windowMinutes: reminderWindowMinutes(intervalMinutes) },
+    "Appointment reminder scheduler started",
+  );
 }
